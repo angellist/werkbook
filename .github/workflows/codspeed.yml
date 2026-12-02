@@ -1,13 +1,14 @@
 name: CodSpeed Benchmarks
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 jobs:
   benchmarks:
+    if: >-
+      github.ref != 'refs/heads/main' && github.head_ref != 'main' &&
+      (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
