@@ -30,6 +30,9 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 	for col, width := range src.colWidths {
 		dst.colWidths[col] = width
 	}
+	for col, style := range src.colStyles {
+		dst.colStyles[col] = cloneStyle(style)
+	}
 
 	if len(src.merges) > 0 {
 		dst.merges = make([]MergeRange, len(src.merges))

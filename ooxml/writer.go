@@ -349,16 +349,18 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 		}
 	}
 
-	// Populate column widths.
+	// Populate column widths and default styles.
 	if len(sd.ColWidths) > 0 {
 		ws.Cols = &xlsxCols{}
 		for _, cw := range sd.ColWidths {
-			ws.Cols.Col = append(ws.Cols.Col, xlsxCol{
-				Min:         cw.Min,
-				Max:         cw.Max,
-				Width:       cw.Width,
-				CustomWidth: 1,
-			})
+			col := xlsxCol{Min: cw.Min, Max: cw.Max, Width: cw.Width}
+			if cw.Width != 0 {
+				col.CustomWidth = 1
+			}
+			if cw.StyleIdx > 0 && cw.StyleIdx < len(styleIndexMap) {
+				col.Style = styleIndexMap[cw.StyleIdx]
+			}
+			ws.Cols.Col = append(ws.Cols.Col, col)
 		}
 	}
 	if len(sd.MergeCells) > 0 {

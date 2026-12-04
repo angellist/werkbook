@@ -1,10 +1,95 @@
 package werkbook
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/jpoz/werkbook/ooxml"
 )
+
+func TestColumnStyleSpillRoundTrip(t *testing.T) {
+	f := New()
+	s := f.Sheet("Sheet1")
+	money := &Style{NumFmt: `#,##0;(#,##0);"—"`}
+	anchor := &Style{NumFmt: "0.00"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.SetColumnStyle("B", money))
+	must(s.SetColumnWidth("B", 24))
+	must(s.SetColumnStyle("Z", money))
+	if s.MaxRow() != 0 || s.MaxCol() != 0 {
+		t.Fatalf("column styling expanded sheet to %d rows, %d columns", s.MaxRow(), s.MaxCol())
+	}
+	must(s.SetValue("A1", 2))
+	must(s.SetFormula("B1", "SEQUENCE(A1)"))
+	must(s.SetStyle("B1", anchor))
+
+	write := func(f *File) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		_, err := f.WriteTo(&buf)
+		must(err)
+		return buf.Bytes()
+	}
+	read := func(data []byte) *ooxml.WorkbookData {
+		t.Helper()
+		got, err := ooxml.ReadWorkbook(bytes.NewReader(data), int64(len(data)))
+		must(err)
+		return got
+	}
+	// Reopen before calculation, as ACE does with its generated template.
+	loaded, err := OpenReader(bytes.NewReader(write(f)))
+	must(err)
+	s = loaded.Sheet("Sheet1")
+	style, err := s.GetStyle("Z1048576")
+	must(err)
+	if style == nil || style.NumFmt != money.NumFmt || s.MaxCol() != 2 {
+		t.Fatalf("empty column style %v, sheet max column %d", style, s.MaxCol())
+	}
+	width, err := s.GetColumnWidth("B")
+	must(err)
+	if width != 24 {
+		t.Fatalf("B width = %v, want 24", width)
+	}
+	loaded.Recalculate()
+	data := write(loaded)
+	got := read(data)
+	for i, ref := range []string{"B1", "B2"} {
+		row := got.Sheets[0].Rows[i]
+		cell := row.Cells[len(row.Cells)-1]
+		want := []*Style{anchor, money}[i]
+		if cell.Ref != ref || cell.StyleIdx == 0 || got.Styles[cell.StyleIdx].NumFmt != want.NumFmt || cell.IsSpillFollower != (i == 1) {
+			t.Fatalf("row %d: unexpected cell %+v", i+1, cell)
+		}
+	}
+	loaded, err = OpenReader(bytes.NewReader(data))
+	must(err)
+	s = loaded.Sheet("Sheet1")
+	must(s.SetValue("A1", 1))
+	loaded.Recalculate()
+	got = read(write(loaded))
+	if len(got.Sheets[0].Rows) != 1 {
+		t.Fatalf("shrinking spill left a physical row: %+v", got.Sheets[0].Rows)
+	}
+
+	must(s.SetValue("A1", 3))
+	must(s.SetValue("B2", "blocked"))
+	loaded.Recalculate()
+	value, err := s.GetValue("B1")
+	must(err)
+	if value.Type != TypeError || value.String != "#SPILL!" {
+		t.Fatalf("B1 = %+v, want #SPILL!", value)
+	}
+	got = read(write(loaded))
+	rows := got.Sheets[0].Rows
+	if len(rows) != 2 || len(rows[1].Cells) != 1 || rows[1].Cells[0].IsSpillFollower {
+		t.Fatalf("blocked spill emitted a follower: %+v", rows)
+	}
+}
 
 func TestStyleToStyleData_Nil(t *testing.T) {
 	sd := styleToStyleData(nil)

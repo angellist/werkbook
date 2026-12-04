@@ -394,10 +394,15 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 		s := f.addSheet(sd.Name)
 		s.visible = sd.State != "hidden" && sd.State != "veryHidden"
 
-		// Restore column widths.
+		// Restore column widths and default styles.
 		for _, cw := range sd.ColWidths {
 			for col := cw.Min; col <= cw.Max; col++ {
-				s.colWidths[col] = cw.Width
+				if cw.Width != 0 {
+					s.colWidths[col] = cw.Width
+				}
+				if cw.StyleIdx > 0 && cw.StyleIdx < len(parsedStyles) {
+					s.colStyles[col] = parsedStyles[cw.StyleIdx]
+				}
 			}
 		}
 
@@ -456,7 +461,12 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 				}
 				// Assign style if non-default.
 				if cd.StyleIdx > 0 && cd.StyleIdx < len(parsedStyles) {
-					c.style = parsedStyles[cd.StyleIdx]
+					style := parsedStyles[cd.StyleIdx]
+					// Don't turn a cached follower's column default into a
+					// physical style that would outlive a shrinking spill.
+					if !cd.IsSpillFollower || style != s.colStyles[col] {
+						c.style = style
+					}
 				}
 			}
 		}

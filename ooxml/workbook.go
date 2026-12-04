@@ -190,11 +190,12 @@ type TableStyleData struct {
 	ShowColumnStripes bool
 }
 
-// ColWidthData holds the width for a range of columns.
+// ColWidthData holds the width and default style for a range of columns.
 type ColWidthData struct {
-	Min   int     // 1-based first column
-	Max   int     // 1-based last column
-	Width float64 // column width in character units
+	Min      int     // 1-based first column
+	Max      int     // 1-based last column
+	Width    float64 // column width in character units
+	StyleIdx int     // index into WorkbookData.Styles; 0 = default
 }
 
 // FreezePaneData holds the freeze-pane configuration for a worksheet.

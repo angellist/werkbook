@@ -145,11 +145,11 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 			}
 		}
 
-		// Extract column widths.
+		// Extract column widths and default styles.
 		if ws.Cols != nil {
 			for _, col := range ws.Cols.Col {
 				sd.ColWidths = append(sd.ColWidths, ColWidthData{
-					Min: col.Min, Max: col.Max, Width: col.Width,
+					Min: col.Min, Max: col.Max, Width: col.Width, StyleIdx: col.Style,
 				})
 			}
 		}
@@ -213,15 +213,16 @@ func parseCellData(xc xlsxC, sst []string) CellData {
 		isArrayFormula = false
 	}
 	cd := CellData{
-		Ref:            xc.R,
-		Formula:        decodeXMLEntities(xc.F()),
-		FormulaType:    formulaType(xc.FE),
-		FormulaRef:     formulaRef(xc.FE),
-		IsArrayFormula: isArrayFormula,
-		IsDynamicArray: isDynamicArray,
-		HasCMMetadata:  xc.CM != 0,
-		SharedIndex:    sharedIndex(xc.FE),
-		StyleIdx:       xc.S,
+		Ref:             xc.R,
+		Formula:         decodeXMLEntities(xc.F()),
+		FormulaType:     formulaType(xc.FE),
+		FormulaRef:      formulaRef(xc.FE),
+		IsArrayFormula:  isArrayFormula,
+		IsDynamicArray:  isDynamicArray,
+		IsSpillFollower: xc.FE != nil && xc.FE.Ca == 1 && xc.FE.Text == "" && xc.FE.T == "",
+		HasCMMetadata:   xc.CM != 0,
+		SharedIndex:     sharedIndex(xc.FE),
+		StyleIdx:        xc.S,
 	}
 
 	switch xc.T {
