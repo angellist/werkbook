@@ -112,6 +112,43 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	}
 }
 
+func TestExplicitSpillFollowerStyleSurvivesShrink(t *testing.T) {
+	f := New()
+	s := f.Sheet("Sheet1")
+	style := &Style{NumFmt: "0.00"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.SetColumnStyle("B", style))
+	must(s.SetValue("A1", 2))
+	must(s.SetFormula("B1", "SEQUENCE(A1)"))
+	must(s.SetStyle("B2", style))
+	f.Recalculate()
+	var buf bytes.Buffer
+	_, err := f.WriteTo(&buf)
+	must(err)
+	loaded, err := OpenReader(bytes.NewReader(buf.Bytes()))
+	must(err)
+	must(loaded.Sheet("Sheet1").SetValue("A1", 1))
+	loaded.Recalculate()
+	buf.Reset()
+	_, err = loaded.WriteTo(&buf)
+	must(err)
+	saved, err := ooxml.ReadWorkbook(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	must(err)
+	rows := saved.Sheets[0].Rows
+	if len(rows) != 2 || len(rows[1].Cells) != 1 {
+		t.Fatalf("expected a styled blank in row 2 after shrink, got %+v", rows)
+	}
+	cell := rows[1].Cells[0]
+	if cell.Ref != "B2" || cell.Value != "" || cell.IsSpillFollower || cell.StyleIdx == 0 || saved.Styles[cell.StyleIdx].NumFmt != style.NumFmt {
+		t.Fatalf("expected B2 to retain its explicit style after shrink, got %+v", cell)
+	}
+}
+
 func TestStyleToStyleData_Nil(t *testing.T) {
 	sd := styleToStyleData(nil)
 	if sd != (ooxml.StyleData{}) {

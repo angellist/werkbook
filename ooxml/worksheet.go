@@ -101,6 +101,14 @@ type xlsxC struct {
 	FE *xlsxF  `xml:"f,omitempty"` // formula element with attributes
 	V  string  `xml:"v,omitempty"`
 	IS *xlsxIS `xml:"is,omitempty"`
+	Ext []xlsxCellExtension `xml:"extLst>ext,omitempty"`
+}
+
+const inheritedSpillStyleURI = "https://github.com/angellist/werkbook/xlsx/inherited-spill-style"
+
+type xlsxCellExtension struct {
+	URI string `xml:"uri,attr"`
+	InheritedSpillStyle *struct{} `xml:"https://github.com/angellist/werkbook/xlsx inheritedSpillStyle,omitempty"`
 }
 
 // F returns the formula text (for backward-compat convenience).

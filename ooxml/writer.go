@@ -422,6 +422,9 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 			}
 			if cd.StyleIdx > 0 && styleIndexMap != nil && cd.StyleIdx < len(styleIndexMap) {
 				c.S = styleIndexMap[cd.StyleIdx]
+				if cd.InheritedSpillStyle {
+					c.Ext = []xlsxCellExtension{{URI: inheritedSpillStyleURI, InheritedSpillStyle: &struct{}{}}}
+				}
 			}
 			row.Cells = append(row.Cells, c)
 		}

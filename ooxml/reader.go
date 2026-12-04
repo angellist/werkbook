@@ -226,6 +226,14 @@ func parseCellData(xc xlsxC, sst []string) CellData {
 		SharedIndex:     sharedIndex(xc.FE),
 		StyleIdx:        xc.S,
 	}
+	if cd.IsSpillFollower {
+		for _, ext := range xc.Ext {
+			if ext.URI == inheritedSpillStyleURI && ext.InheritedSpillStyle != nil {
+				cd.InheritedSpillStyle = true
+				break
+			}
+		}
+	}
 
 	switch xc.T {
 	case "s":

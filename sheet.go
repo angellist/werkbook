@@ -716,6 +716,7 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 				cd := cellToData(ref, shadowVal, "", false, "", false)
 				cd.IsSpillFollower = true
 				cd.StyleIdx = styleIndex(s.colStyles[cn])
+				cd.InheritedSpillStyle = cd.StyleIdx > 0
 				rd.Cells = append(rd.Cells, cd)
 				continue
 			}
@@ -763,6 +764,7 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 			style := c.style
 			if style == nil && injectShadow {
 				style = s.colStyles[cn]
+				cd.InheritedSpillStyle = style != nil
 			}
 			cd.StyleIdx = styleIndex(style)
 
