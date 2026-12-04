@@ -67,7 +67,7 @@ func (b *ooxmlBool) UnmarshalXMLAttr(attr xml.Attr) error {
 type xlsxCol struct {
 	Min         int       `xml:"min,attr"`
 	Max         int       `xml:"max,attr"`
-	Width       float64   `xml:"width,attr,omitempty"`
+	Width       *float64  `xml:"width,attr,omitempty"`
 	CustomWidth ooxmlBool `xml:"customWidth,attr,omitempty"`
 	Style       int       `xml:"style,attr,omitempty"`
 }

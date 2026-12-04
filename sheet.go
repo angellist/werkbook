@@ -153,18 +153,24 @@ func (s *Sheet) SetStyle(cell string, style *Style) error {
 }
 
 // GetStyle returns the style of a cell by reference (e.g. "A1").
-// If the cell has no explicit style, returns its column's default style.
+// Missing cells and unstyled spill placeholders use the column default.
 func (s *Sheet) GetStyle(cell string) (*Style, error) {
 	col, row, err := CellNameToCoordinates(cell)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidCellRef, err)
 	}
+	columnStyle := s.colStyles[col]
 	if r := s.rows[row]; r != nil {
-		if c := r.cells[col]; c != nil && c.style != nil {
-			return c.style, nil
+		if c := r.cells[col]; c != nil {
+			if c.style != nil || columnStyle == nil || c.formula != "" || c.value.Type != TypeEmpty {
+				return c.style, nil
+			}
+			if _, ok := s.spillValueAt(col, row); !ok {
+				return nil, nil
+			}
 		}
 	}
-	return s.colStyles[col], nil
+	return columnStyle, nil
 }
 
 // SetColumnStyle sets a default style without creating cells. A nil style
@@ -637,8 +643,9 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 	}
 	sort.Ints(colNums)
 	for _, c := range colNums {
+		width, hasWidth := s.colWidths[c]
 		sd.ColWidths = append(sd.ColWidths, ooxml.ColWidthData{
-			Min: c, Max: c, Width: s.colWidths[c], StyleIdx: styleIndex(s.colStyles[c]),
+			Min: c, Max: c, Width: width, HasWidth: hasWidth, StyleIdx: styleIndex(s.colStyles[c]),
 		})
 	}
 

@@ -148,9 +148,11 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 		// Extract column widths and default styles.
 		if ws.Cols != nil {
 			for _, col := range ws.Cols.Col {
-				sd.ColWidths = append(sd.ColWidths, ColWidthData{
-					Min: col.Min, Max: col.Max, Width: col.Width, StyleIdx: col.Style,
-				})
+				cw := ColWidthData{Min: col.Min, Max: col.Max, StyleIdx: col.Style}
+				if col.Width != nil {
+					cw.Width, cw.HasWidth = *col.Width, true
+				}
+				sd.ColWidths = append(sd.ColWidths, cw)
 			}
 		}
 

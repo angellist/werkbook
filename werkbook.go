@@ -397,7 +397,7 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 		// Restore column widths and default styles.
 		for _, cw := range sd.ColWidths {
 			for col := cw.Min; col <= cw.Max; col++ {
-				if cw.Width != 0 {
+				if cw.HasWidth {
 					s.colWidths[col] = cw.Width
 				}
 				if cw.StyleIdx > 0 && cw.StyleIdx < len(parsedStyles) {
@@ -464,7 +464,8 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 					style := parsedStyles[cd.StyleIdx]
 					// Don't turn a cached follower's column default into a
 					// physical style that would outlive a shrinking spill.
-					if !cd.IsSpillFollower || style != s.colStyles[col] {
+					columnStyle := s.colStyles[col]
+					if !cd.IsSpillFollower || columnStyle == nil || styleKey(styleToStyleData(style)) != styleKey(styleToStyleData(columnStyle)) {
 						c.style = style
 					}
 				}

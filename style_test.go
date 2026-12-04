@@ -21,6 +21,7 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	must(s.SetColumnStyle("B", money))
 	must(s.SetColumnWidth("B", 24))
 	must(s.SetColumnStyle("Z", money))
+	must(s.SetColumnWidth("Y", 0))
 	if s.MaxRow() != 0 || s.MaxCol() != 0 {
 		t.Fatalf("column styling expanded sheet to %d rows, %d columns", s.MaxRow(), s.MaxCol())
 	}
@@ -58,6 +59,11 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	loaded.Recalculate()
 	data := write(loaded)
 	got := read(data)
+	colWidths := got.Sheets[0].ColWidths
+	if len(colWidths) != 3 || colWidths[1].Min != 25 || !colWidths[1].HasWidth || colWidths[1].Width != 0 ||
+		colWidths[2].Min != 26 || colWidths[2].HasWidth {
+		t.Fatalf("expected explicit zero width on Y and style only on Z: %+v", colWidths)
+	}
 	for i, ref := range []string{"B1", "B2"} {
 		row := got.Sheets[0].Rows[i]
 		cell := row.Cells[len(row.Cells)-1]
@@ -65,6 +71,16 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 		if cell.Ref != ref || cell.StyleIdx == 0 || got.Styles[cell.StyleIdx].NumFmt != want.NumFmt || cell.IsSpillFollower != (i == 1) {
 			t.Fatalf("row %d: unexpected cell %+v", i+1, cell)
 		}
+	}
+	duplicateStyle := len(got.Styles)
+	got.Styles = append(got.Styles, got.Styles[got.Sheets[0].Rows[1].Cells[0].StyleIdx])
+	got.Sheets[0].Rows[1].Cells[0].StyleIdx = duplicateStyle
+	duplicateLoaded, err := fileFromData(got, openConfig{})
+	must(err)
+	must(duplicateLoaded.Sheet("Sheet1").SetValue("A1", 1))
+	duplicateLoaded.Recalculate()
+	if rows := read(write(duplicateLoaded)).Sheets[0].Rows; len(rows) != 1 {
+		t.Fatalf("duplicate follower style left a physical row: %+v", rows)
 	}
 	loaded, err = OpenReader(bytes.NewReader(data))
 	must(err)
@@ -78,6 +94,11 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 
 	must(s.SetValue("A1", 3))
 	must(s.SetValue("B2", "blocked"))
+	style, err = s.GetStyle("B2")
+	must(err)
+	if style != nil {
+		t.Fatalf("plain value has style %+v, want nil", style)
+	}
 	loaded.Recalculate()
 	value, err := s.GetValue("B1")
 	must(err)
@@ -86,7 +107,7 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	}
 	got = read(write(loaded))
 	rows := got.Sheets[0].Rows
-	if len(rows) != 2 || len(rows[1].Cells) != 1 || rows[1].Cells[0].IsSpillFollower {
+	if len(rows) != 2 || len(rows[1].Cells) != 1 || rows[1].Cells[0].IsSpillFollower || rows[1].Cells[0].StyleIdx != 0 {
 		t.Fatalf("blocked spill emitted a follower: %+v", rows)
 	}
 }

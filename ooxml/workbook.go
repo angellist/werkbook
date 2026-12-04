@@ -195,6 +195,7 @@ type ColWidthData struct {
 	Min      int     // 1-based first column
 	Max      int     // 1-based last column
 	Width    float64 // column width in character units
+	HasWidth bool    // width was specified, even if zero
 	StyleIdx int     // index into WorkbookData.Styles; 0 = default
 }
 

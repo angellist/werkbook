@@ -353,8 +353,10 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 	if len(sd.ColWidths) > 0 {
 		ws.Cols = &xlsxCols{}
 		for _, cw := range sd.ColWidths {
-			col := xlsxCol{Min: cw.Min, Max: cw.Max, Width: cw.Width}
-			if cw.Width != 0 {
+			col := xlsxCol{Min: cw.Min, Max: cw.Max}
+			if cw.HasWidth || cw.Width != 0 {
+				width := cw.Width
+				col.Width = &width
 				col.CustomWidth = 1
 			}
 			if cw.StyleIdx > 0 && cw.StyleIdx < len(styleIndexMap) {
