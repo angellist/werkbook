@@ -92,20 +92,70 @@ func TestCloneSheetFromPreservesCachedFollowersWhenFormulaCannotRun(t *testing.T
 	if _, err := dst.WriteTo(&buf); err != nil {
 		t.Fatal(err)
 	}
-	got, err := cloned.GetValue("A2")
-	if err != nil || got.Type != TypeNumber || got.Number != 21 {
-		t.Fatalf("unresolved clone lost cached A2: %+v, %v", got, err)
+	for ref, want := range map[string]float64{"A1": 20, "A2": 21} {
+		got, err := cloned.GetValue(ref)
+		if err != nil || got.Type != TypeNumber || got.Number != want {
+			t.Fatalf("unresolved clone lost cached %s: %+v, %v", ref, got, err)
+		}
 	}
 	written, err := ooxml.ReadWorkbook(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := written.Sheets[1].Rows
-	if len(rows) != 2 || len(rows[1].Cells) != 1 {
-		t.Fatalf("saved clone lost its cached follower: %+v", rows)
+	if len(rows) != 2 || len(rows[0].Cells) != 1 || len(rows[1].Cells) != 1 {
+		t.Fatalf("saved clone lost its cached spill: %+v", rows)
+	}
+	if cell := rows[0].Cells[0]; cell.Ref != "A1" || cell.FormulaRef != "A1:A2" || cell.Value != "20" {
+		t.Fatalf("saved clone lost cached A1: %+v", cell)
 	}
 	if cell := rows[1].Cells[0]; cell.Ref != "A2" || !cell.IsSpillFollower || cell.Value != "21" {
 		t.Fatalf("saved clone lost cached A2: %+v", cell)
+	}
+}
+
+func TestCachedSpillFollowersClearedWhenAnchorReturnsError(t *testing.T) {
+	f := New()
+	s := f.Sheet("Sheet1")
+	if err := s.SetValue("B1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("A1", "SEQUENCE(B1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := OpenReader(bytes.NewReader(buf.Bytes()), WithSpillCache())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = cached.Sheet("Sheet1")
+	if err := s.SetValue("B1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetValue("A2"); err != nil || got.Type != TypeEmpty {
+		t.Fatalf("former spill follower A2 = %+v, %v; want empty", got, err)
+	}
+	if got, err := s.GetValue("A1"); err != nil || got.Type != TypeError || got.String != "#CALC!" {
+		t.Fatalf("failed anchor A1 = %+v, %v; want #CALC!", got, err)
+	}
+	if _, _, ok := s.SpillBounds(1, 1); ok {
+		t.Fatal("failed anchor A1 still has cached spill bounds")
+	}
+	buf.Reset()
+	if _, err := cached.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	written, err := ooxml.ReadWorkbook(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := written.Sheets[0].Rows
+	if len(rows) != 1 || len(rows[0].Cells) != 2 || rows[0].Cells[0].FormulaRef != "A1" {
+		t.Fatalf("saved sheet retained stale spill metadata or followers: %+v", rows)
 	}
 }
 

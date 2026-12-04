@@ -1093,7 +1093,7 @@ func (s *Sheet) applyCellOutcome(c *Cell, col, row int, outcome CellEvalOutcome)
 	c.cachedGen = s.file.calcGen
 	c.dirty = false
 	if c.dynamicArraySpill && !c.isArrayFormula {
-		s.replaceCachedSpillFollowers(col, row, outcome.Spill)
+		s.clearCachedSpillFollowers(col, row)
 		s.publishSpillState(col, row, outcome.Spill)
 	} else {
 		s.clearSpillState(col, row)
@@ -1116,6 +1116,7 @@ func (s *Sheet) evaluateFormula(c *Cell, col, row int) Value {
 
 	outcome, err := s.evalCellOutcome(c, col, row)
 	if err != nil {
+		s.clearCachedSpillFollowers(col, row)
 		// Classify the failure (parse/compile → #NAME?; expansion overflow
 		// or runtime engine failure → #VALUE!) instead of collapsing every
 		// error to #NAME?. The underlying message stays reachable via
@@ -1150,6 +1151,7 @@ func (s *Sheet) evaluateFormulaRaw(c *Cell, col, row int) formula.Value {
 
 	outcome, err := s.evalCellOutcome(c, col, row)
 	if err != nil {
+		s.clearCachedSpillFollowers(col, row)
 		return formula.ErrorVal(formula.ErrValVALUE)
 	}
 	s.applyCellOutcome(c, col, row, outcome)

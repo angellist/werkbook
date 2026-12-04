@@ -275,10 +275,7 @@ func (s *Sheet) cachedSpillBounds(col, row int) (toCol, toRow int, ok bool) {
 	return toCol, toRow, err == nil && fromCol == col && fromRow == row
 }
 
-func (s *Sheet) replaceCachedSpillFollowers(col, row int, plan *SpillPlan) {
-	if plan == nil {
-		return
-	}
+func (s *Sheet) clearCachedSpillFollowers(col, row int) {
 	toCol, toRow, ok := s.cachedSpillBounds(col, row)
 	if !ok {
 		return
@@ -316,6 +313,7 @@ func (s *Sheet) refreshSpillState(c *Cell, col, row int) {
 	if c.rawCachedGen != s.file.calcGen {
 		outcome, err := s.evalCellOutcome(c, col, row)
 		if err != nil {
+			s.clearCachedSpillFollowers(col, row)
 			s.publishSpillState(col, row, nil)
 			s.markSpillAnchorResolved(col, row)
 			return
