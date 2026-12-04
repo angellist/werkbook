@@ -27,7 +27,7 @@ func NewLexer(formula string) *Lexer {
 // Tokenize returns all tokens for the formula, ending with TokEOF.
 func Tokenize(formula string) ([]Token, error) {
 	l := NewLexer(formula)
-	var tokens []Token
+	tokens := make([]Token, 0, 4)
 	for {
 		tok, err := l.Next()
 		if err != nil {
