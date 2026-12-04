@@ -32,6 +32,32 @@ func TestWithSpillCacheReadsUncachedFollower(t *testing.T) {
 	}
 }
 
+func TestWithSpillCachePreservesEmptyStringFollowers(t *testing.T) {
+	for _, cellType := range []string{"str", "inlineStr", "s"} {
+		t.Run(cellType, func(t *testing.T) {
+			data := &ooxml.WorkbookData{
+				Sheets: []ooxml.SheetData{{Name: "Sheet1", Rows: []ooxml.RowData{
+					{Num: 1, Cells: []ooxml.CellData{{Ref: "A1", Formula: "SEQUENCE(2)", FormulaRef: "A1:A2", IsDynamicArray: true, Value: "1"}}},
+					{Num: 2, Cells: []ooxml.CellData{{Ref: "A2", IsSpillFollower: true, Type: cellType, HasValue: true}}},
+				}}},
+			}
+			var buf bytes.Buffer
+			if err := ooxml.WriteWorkbook(&buf, data); err != nil {
+				t.Fatal(err)
+			}
+			f, err := OpenReader(bytes.NewReader(buf.Bytes()), WithSpillCache())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := f.Sheet("Sheet1")
+			got, err := s.GetValue("A2")
+			if err != nil || got.Type != TypeString || got.String != "" || !s.rows[2].cells[1].cachedSpillFollower {
+				t.Fatalf("A2 = %+v, %v; want cached empty string", got, err)
+			}
+		})
+	}
+}
+
 func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	f := New()
 	s := f.Sheet("Sheet1")

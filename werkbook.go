@@ -441,7 +441,7 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 					continue
 				}
 				v := cellDataToValue(cd, parsedStyles, f.date1904)
-				if cd.IsSpillFollower && cd.Value == "" && cd.Type != "s" {
+				if cd.IsSpillFollower && !cd.HasValue && cd.Value == "" && cd.Type != "s" {
 					v = Value{}
 				}
 				r := s.ensureRow(row)

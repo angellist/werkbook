@@ -390,7 +390,11 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 			c := xlsxC{
 				R: cd.Ref,
 				T: cd.Type,
-				V: cd.Value,
+			}
+			if cd.Type == "inlineStr" && cd.HasValue {
+				c.IS = &xlsxIS{T: cd.Value}
+			} else if cd.Value != "" || cd.HasValue {
+				c.V = &cd.Value
 			}
 			if cd.Formula != "" {
 				c.FE = &xlsxF{Text: cd.Formula}

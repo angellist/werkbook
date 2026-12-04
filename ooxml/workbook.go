@@ -231,6 +231,7 @@ type CellData struct {
 	Ref             string // e.g. "A1"
 	Type            string // "s" (shared string), "b" (bool), "inlineStr", "str", "e", or "" (number)
 	Value           string // raw value (SST index for strings, "0"/"1" for bools, float string for numbers)
+	HasValue        bool   // true when the cell has a <v> or inline <is> value element
 	Formula         string // formula text (empty = no formula)
 	FormulaType     string // OOXML formula type, e.g. "array", "shared"
 	FormulaRef      string // OOXML formula ref attribute for array/shared formulas
