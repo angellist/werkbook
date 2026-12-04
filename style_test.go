@@ -72,6 +72,19 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 			t.Fatalf("row %d: unexpected cell %+v", i+1, cell)
 		}
 	}
+	cached, err := OpenReader(bytes.NewReader(data), WithSpillCache())
+	must(err)
+	cachedSheet := cached.Sheet("Sheet1")
+	style, err = cachedSheet.GetStyle("B2")
+	must(err)
+	if style == nil || style.NumFmt != money.NumFmt {
+		t.Fatalf("cached B2 style = %+v, want %s", style, money.NumFmt)
+	}
+	cachedData := read(write(cached))
+	cell := cachedData.Sheets[0].Rows[1].Cells[0]
+	if cell.Ref != "B2" || cell.Value != "2" || !cell.IsSpillFollower || cell.StyleIdx == 0 || cachedData.Styles[cell.StyleIdx].NumFmt != money.NumFmt {
+		t.Fatalf("cached B2 lost its follower style on save: %+v", cell)
+	}
 	duplicateStyle := len(got.Styles)
 	got.Styles = append(got.Styles, got.Styles[got.Sheets[0].Rows[1].Cells[0].StyleIdx])
 	got.Sheets[0].Rows[1].Cells[0].StyleIdx = duplicateStyle

@@ -297,6 +297,7 @@ func (f *File) ClearSpillShadowValues() {
 					}
 					if c.formula == "" {
 						c.value = Value{}
+						c.cachedSpillFollower = false
 					}
 				}
 			}
@@ -446,6 +447,7 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 				c.formula = formula.StripXlfnPrefixes(cd.Formula)
 				c.isArrayFormula = cd.IsArrayFormula
 				c.dynamicArraySpill = cd.IsDynamicArray && (cd.FormulaRef != "" || cd.HasCMMetadata)
+				c.cachedSpillFollower = cd.IsSpillFollower && cfg.keepSpillCache
 				if c.dynamicArraySpill {
 					s.setSpillFormulaRef(col, row, cd.FormulaRef)
 				}

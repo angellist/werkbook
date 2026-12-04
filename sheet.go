@@ -86,6 +86,7 @@ func (s *Sheet) SetValue(cell string, v any) error {
 	c.formula = ""
 	c.isArrayFormula = false
 	c.dynamicArraySpill = false
+	c.cachedSpillFollower = false
 	c.compiled = nil
 	c.rawValue = formula.Value{}
 	c.cachedGen = 0
@@ -119,6 +120,7 @@ func (s *Sheet) SetFormula(cell string, f string) error {
 	c.formula = f
 	c.isArrayFormula = false
 	c.dynamicArraySpill = formula.IsDynamicArrayFormula(f)
+	c.cachedSpillFollower = false
 	c.compiled = nil
 	c.value = Value{}
 	c.rawValue = formula.Value{}
@@ -153,7 +155,7 @@ func (s *Sheet) SetStyle(cell string, style *Style) error {
 }
 
 // GetStyle returns the style of a cell by reference (e.g. "A1").
-// Missing cells and unstyled spill placeholders use the column default.
+// Missing cells and unstyled spill followers use the column default.
 func (s *Sheet) GetStyle(cell string) (*Style, error) {
 	col, row, err := CellNameToCoordinates(cell)
 	if err != nil {
@@ -162,6 +164,9 @@ func (s *Sheet) GetStyle(cell string) (*Style, error) {
 	columnStyle := s.colStyles[col]
 	if r := s.rows[row]; r != nil {
 		if c := r.cells[col]; c != nil {
+			if c.style == nil && c.cachedSpillFollower {
+				return columnStyle, nil
+			}
 			if c.style != nil || columnStyle == nil || c.formula != "" || c.value.Type != TypeEmpty {
 				return c.style, nil
 			}
@@ -756,12 +761,10 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 				}
 			}
 			cd := cellToData(ref, saveValue, c.formula, c.isArrayFormula, formulaRef, isDynamicArray)
-			if injectShadow {
-				cd.IsSpillFollower = true
-			}
+			cd.IsSpillFollower = injectShadow || c.cachedSpillFollower
 
 			style := c.style
-			if style == nil && injectShadow {
+			if style == nil && cd.IsSpillFollower {
 				style = s.colStyles[cn]
 			}
 			cd.StyleIdx = styleIndex(style)
