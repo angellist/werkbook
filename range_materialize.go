@@ -39,12 +39,6 @@ type rangeSpillAnchor struct {
 	raw   formula.Value
 }
 
-type rangeMaterializationGrid struct {
-	maxRow int
-	maxCol int
-	cells  []rangeMaterializationCell
-}
-
 type sheetRangeGrid struct {
 	sheet  *Sheet
 	maxRow int
@@ -56,43 +50,6 @@ type rangeMaterializationCell struct {
 	row      int
 	value    formula.Value
 	occupies bool
-}
-
-type rangeMaterializationSpills struct {
-	anchors []rangeSpillAnchor
-}
-
-func (g *rangeMaterializationGrid) MaxRow(string) int {
-	if g == nil {
-		return 0
-	}
-	return g.maxRow
-}
-
-func (g *rangeMaterializationGrid) MaxCol(string) int {
-	if g == nil {
-		return 0
-	}
-	return g.maxCol
-}
-
-func (g *rangeMaterializationGrid) ForEachCell(
-	_ string,
-	fromCol, fromRow, toCol, toRow int,
-	fn func(col, row int, value formula.Value, occupies bool),
-) {
-	if g == nil || fn == nil {
-		return
-	}
-	for _, cell := range g.cells {
-		if cell.col < fromCol || cell.col > toCol {
-			continue
-		}
-		if cell.row < fromRow || cell.row > toRow {
-			continue
-		}
-		fn(cell.col, cell.row, cell.value, cell.occupies)
-	}
 }
 
 func (g sheetRangeGrid) MaxRow(string) int {
@@ -112,11 +69,17 @@ func (g sheetRangeGrid) ForEachCell(
 		return
 	}
 	visitRow := func(rowNum int, sheetRow *Row) {
-		if toCol-fromCol+1 < len(sheetRow.cells) {
+		visit := func(colNum int, cell *Cell) {
+			g.sheet.resolveCell(cell, colNum, rowNum)
+			fn(colNum, rowNum, valueToFormulaValue(cell.value), cellOccupiesSpillSlot(cell))
+		}
+		// A range that is narrower than the row is read by column number:
+		// a scan of all cells of the row for each range read is the cost
+		// that this avoids.
+		if toCol-fromCol < len(sheetRow.cells) {
 			for colNum := fromCol; colNum <= toCol; colNum++ {
-				if cell := sheetRow.cells[colNum]; cell != nil {
-					g.sheet.resolveCell(cell, colNum, rowNum)
-					fn(colNum, rowNum, valueToFormulaValue(cell.value), cellOccupiesSpillSlot(cell))
+				if cell, ok := sheetRow.cells[colNum]; ok {
+					visit(colNum, cell)
 				}
 			}
 			return
@@ -125,30 +88,29 @@ func (g sheetRangeGrid) ForEachCell(
 			if colNum < fromCol || colNum > toCol {
 				continue
 			}
-			g.sheet.resolveCell(cell, colNum, rowNum)
-			fn(colNum, rowNum, valueToFormulaValue(cell.value), cellOccupiesSpillSlot(cell))
+			visit(colNum, cell)
 		}
 	}
-	if toRow-fromRow+1 < len(g.sheet.rows) {
+
+	// The same rule for rows: a range with fewer rows than the sheet is read
+	// by row number. The visit order was the random order of a map before
+	// and is not a part of the contract; fn writes each cell to its own
+	// position.
+	rows := g.sheet.rows
+	if toRow-fromRow < len(rows) {
 		for rowNum := fromRow; rowNum <= toRow; rowNum++ {
-			if row := g.sheet.rows[rowNum]; row != nil {
-				visitRow(rowNum, row)
+			if sheetRow, ok := rows[rowNum]; ok {
+				visitRow(rowNum, sheetRow)
 			}
 		}
 		return
 	}
-	for rowNum, row := range g.sheet.rows {
-		if rowNum >= fromRow && rowNum <= toRow {
-			visitRow(rowNum, row)
+	for rowNum, sheetRow := range rows {
+		if rowNum < fromRow || rowNum > toRow {
+			continue
 		}
+		visitRow(rowNum, sheetRow)
 	}
-}
-
-func (s *rangeMaterializationSpills) Anchors(string) []rangeSpillAnchor {
-	if s == nil {
-		return nil
-	}
-	return s.anchors
 }
 
 func clampMaterializedRange(req rangeMaterializationRequest, maxRow, maxCol int) (toRow, toCol int) {

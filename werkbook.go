@@ -13,21 +13,36 @@ import (
 
 // File represents an XLSX workbook.
 type File struct {
-	sheets         []*Sheet
-	sheetNames     []string
-	date1904       bool // true if the workbook uses the 1904 date system
-	calcProps      CalcProperties
-	coreProps      CoreProperties
-	corePropsRaw   []byte
-	corePropsDirty bool
-	calcGen        uint64            // incremented on any cell mutation; starts at 1
-	batchWrites    int               // >0 while inside BeginBatchWrite/EndBatchWrite
-	evaluating     map[cellKey]bool  // tracks cells being evaluated (circular ref detection)
-	deps           *formula.DepGraph // cell dependency graph for incremental recalculation
-	tableDefs      []Table
-	tables         []formula.TableInfo       // table definitions for structured reference expansion
-	definedNames   []formula.DefinedNameInfo // defined names (named ranges) for formula expansion
-	nameExpander   *formula.DefinedNameExpander
+	sheets                []*Sheet
+	sheetNames            []string
+	date1904              bool // true if the workbook uses the 1904 date system
+	calcProps             CalcProperties
+	coreProps             CoreProperties
+	corePropsRaw          []byte
+	workbookRootAttrs     []ooxml.RawAttr
+	workbookExtraElements []ooxml.RawElement
+	styleRootAttrs        []ooxml.RawAttr
+	styleExtraElements    []ooxml.RawElement
+	opaqueEntries         []ooxml.OpaqueEntry
+	chartParts            map[string]*ooxml.ChartPart // parsed chart parts of opaqueEntries, by path; see File.chartPart
+	extraWorkbookRels     []ooxml.OpaqueRel
+	extraRootRels         []ooxml.OpaqueRel
+	opaqueDefaults        []ooxml.OpaqueDefault
+	corePropsDirty        bool
+	calcGen               uint64            // incremented on any cell mutation; starts at 1
+	changes               uint64            // incremented by each mutating method; see ChangeMark
+	batchWrites           int               // >0 while inside BeginBatchWrite/EndBatchWrite
+	evaluating            map[cellKey]bool  // tracks cells being evaluated (circular ref detection)
+	probe                 *evalProbe        // non-nil during an attempt of evalDeferred
+	deps                  *formula.DepGraph // cell dependency graph for incremental recalculation
+	tableDefs             []Table
+	tables                []formula.TableInfo       // table definitions for structured reference expansion
+	definedNames          []formula.DefinedNameInfo // defined names (named ranges) for formula expansion
+	// nameExpander is the index of definedNames and sheetNames that
+	// expandFormula uses. It is nil until the first use. addSheet and
+	// rebuildFormulaState clear it, so each change to the names or to the
+	// sheets must go through one of them.
+	nameExpander *formula.DefinedNameExpander
 }
 
 // cellKey identifies a cell across the entire workbook for circular ref detection.
@@ -69,6 +84,24 @@ func New(opts ...Option) *File {
 	f := &File{calcGen: 1, date1904: o.date1904, deps: formula.NewDepGraph()}
 	f.addSheet(o.firstSheet)
 	return f
+}
+
+// ChangeMark returns a mark of the current state of the workbook. Each
+// method that changes the workbook gives it a new mark; methods that only
+// read (and Recalculate) do not. A StructuralUndo uses the mark to refuse an
+// Undo when the workbook changed after its edit.
+func (f *File) ChangeMark() uint64 {
+	return f.changes
+}
+
+// RestoreChangeMark sets the mark of the workbook. It is for a caller that
+// keeps an undo history: after the caller has reversed its changes (for
+// example with RestoreCell), the workbook is in the state of an older mark
+// again, and the caller says so with this method. A StructuralUndo from
+// before those changes is then valid again. A mark that does not describe
+// the state of the workbook makes that check useless.
+func (f *File) RestoreChangeMark(mark uint64) {
+	f.changes = mark
 }
 
 // Date1904 reports whether the workbook uses the 1904 date system.
@@ -164,6 +197,7 @@ func (f *File) DeleteSheet(name string) error {
 
 func (f *File) addSheet(name string) *Sheet {
 	f.nameExpander = nil
+	f.changes++
 	s := newSheet(name, f)
 	f.sheets = append(f.sheets, s)
 	f.sheetNames = append(f.sheetNames, name)
@@ -200,6 +234,7 @@ func (f *File) SetSheetName(old, new string) error {
 	}
 
 	f.rewriteSheetNameRefs(old, new)
+	f.renameSheetInCharts(old, new)
 	f.rebuildFormulaState()
 	return nil
 }
@@ -211,6 +246,7 @@ func (f *File) SetSheetVisible(name string, visible bool) error {
 		return ErrSheetNotFound
 	}
 	s.visible = visible
+	f.changes++
 	return nil
 }
 
@@ -223,7 +259,7 @@ func (f *File) SaveAs(name string) error {
 
 	data := f.buildWorkbookData()
 	if err := ooxml.WriteWorkbook(out, data); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	return out.Close()
@@ -338,7 +374,7 @@ func Open(name string, opts ...OpenOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer osf.Close()
+	defer func() { _ = osf.Close() }()
 
 	info, err := osf.Stat()
 	if err != nil {
@@ -374,12 +410,20 @@ func OpenReaderAt(r io.ReaderAt, size int64, opts ...OpenOption) (*File, error) 
 
 func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 	f := &File{
-		calcGen:      1,
-		date1904:     data.Date1904,
-		calcProps:    calcPropsFromData(data.CalcProps),
-		coreProps:    corePropsFromData(data.CoreProps),
-		corePropsRaw: append([]byte(nil), data.CorePropsRaw...),
-		deps:         formula.NewDepGraph(),
+		calcGen:               1,
+		date1904:              data.Date1904,
+		calcProps:             calcPropsFromData(data.CalcProps),
+		coreProps:             corePropsFromData(data.CoreProps),
+		corePropsRaw:          append([]byte(nil), data.CorePropsRaw...),
+		workbookRootAttrs:     cloneRawAttrs(data.RootAttrs),
+		workbookExtraElements: cloneRawElements(data.ExtraElements),
+		styleRootAttrs:        cloneRawAttrs(data.StyleRootAttrs),
+		styleExtraElements:    cloneRawElements(data.StyleExtraElements),
+		opaqueEntries:         cloneOpaqueEntries(data.OpaqueEntries),
+		extraWorkbookRels:     cloneOpaqueRels(data.ExtraRels),
+		extraRootRels:         cloneOpaqueRels(data.ExtraRootRels),
+		opaqueDefaults:        cloneOpaqueDefaults(data.OpaqueDefaults),
+		deps:                  formula.NewDepGraph(),
 	}
 
 	// Convert StyleData slice to *Style slice for assignment.
@@ -394,6 +438,9 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 	for _, sd := range data.Sheets {
 		s := f.addSheet(sd.Name)
 		s.visible = sd.State != "hidden" && sd.State != "veryHidden"
+		s.rootAttrs = cloneRawAttrs(sd.RootAttrs)
+		s.extraElements = cloneRawElements(sd.ExtraElements)
+		s.extraRels = cloneOpaqueRels(sd.ExtraRels)
 
 		// Restore column widths and default styles.
 		for _, cw := range sd.ColWidths {
@@ -420,11 +467,9 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 
 		// Restore freeze pane.
 		if sd.FreezePane != nil {
-			s.freezePane = &FreezePane{
-				XSplit:      sd.FreezePane.XSplit,
-				YSplit:      sd.FreezePane.YSplit,
-				TopLeftCell: sd.FreezePane.TopLeftCell,
-			}
+			s.frozenCols = sd.FreezePane.XSplit
+			s.frozenRows = sd.FreezePane.YSplit
+			s.freezeTopLeft = sd.FreezePane.TopLeftCell
 		}
 
 		for _, rd := range sd.Rows {
@@ -591,20 +636,19 @@ func cellDataToValue(cd ooxml.CellData, _ []*Style, date1904 bool) Value {
 	}
 }
 
-func isFormulaErrorString(v string) bool {
-	switch v {
-	case "#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!", "#SPILL!", "#CALC!", "#GETTING_DATA":
-		return true
-	default:
-		return false
-	}
-}
-
 func (f *File) buildWorkbookData() *ooxml.WorkbookData {
 	data := &ooxml.WorkbookData{
-		Date1904:  f.date1904,
-		CalcProps: f.calcProps.toData(),
-		CoreProps: f.coreProps.toData(),
+		Date1904:           f.date1904,
+		CalcProps:          f.calcProps.toData(),
+		CoreProps:          f.coreProps.toData(),
+		RootAttrs:          cloneRawAttrs(f.workbookRootAttrs),
+		ExtraElements:      cloneRawElements(f.workbookExtraElements),
+		StyleRootAttrs:     cloneRawAttrs(f.styleRootAttrs),
+		StyleExtraElements: cloneRawElements(f.styleExtraElements),
+		OpaqueEntries:      cloneOpaqueEntries(f.opaqueEntries),
+		ExtraRels:          cloneOpaqueRels(f.extraWorkbookRels),
+		ExtraRootRels:      cloneOpaqueRels(f.extraRootRels),
+		OpaqueDefaults:     cloneOpaqueDefaults(f.opaqueDefaults),
 	}
 	if !f.corePropsDirty && len(f.corePropsRaw) > 0 {
 		data.CorePropsRaw = append([]byte(nil), f.corePropsRaw...)
@@ -634,8 +678,81 @@ func (f *File) buildWorkbookData() *ooxml.WorkbookData {
 		}
 		data.Tables = append(data.Tables, td.toData(sheetIdx))
 	}
+	f.writeChartParts(data.OpaqueEntries)
+	for i, s := range f.sheets {
+		if len(s.charts) == 0 {
+			continue
+		}
+		if !s.hasPassthroughDrawing() {
+			for _, c := range s.charts {
+				data.Charts = append(data.Charts, c.toData(f, i))
+			}
+			continue
+		}
+		data.OpaqueEntries, data.Sheets[i].ExtraRels = ownSheetDrawingsInData(data.Sheets, i, data.OpaqueEntries)
+		defs := make([]ooxml.ChartDef, len(s.charts))
+		for j, c := range s.charts {
+			defs[j] = c.toData(f, i)
+		}
+		if updated, err := ooxml.AddSheetCharts(data.Sheets[i].ExtraRels, data.OpaqueEntries, defs, f.date1904); err == nil {
+			data.OpaqueEntries = updated
+		} else {
+			data.Charts = append(data.Charts, defs...)
+		}
+	}
 
 	return data
+}
+
+func cloneRawAttrs(in []ooxml.RawAttr) []ooxml.RawAttr {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ooxml.RawAttr, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneRawElements(in []ooxml.RawElement) []ooxml.RawElement {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ooxml.RawElement, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneOpaqueRels(in []ooxml.OpaqueRel) []ooxml.OpaqueRel {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ooxml.OpaqueRel, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneOpaqueDefaults(in []ooxml.OpaqueDefault) []ooxml.OpaqueDefault {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ooxml.OpaqueDefault, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneOpaqueEntries(in []ooxml.OpaqueEntry) []ooxml.OpaqueEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ooxml.OpaqueEntry, len(in))
+	for i, entry := range in {
+		out[i] = ooxml.OpaqueEntry{
+			Path:        entry.Path,
+			ContentType: entry.ContentType,
+			Data:        append([]byte(nil), entry.Data...),
+		}
+	}
+	return out
 }
 
 // registerAllFormulas iterates all cells and registers compiled formulas in
@@ -643,6 +760,8 @@ func (f *File) buildWorkbookData() *ooxml.WorkbookData {
 func (f *File) rebuildFormulaState() {
 	f.nameExpander = nil
 	f.calcGen++
+	// Each caller changed sheets, names, tables or the structure of a sheet.
+	f.changes++
 	f.deps = formula.NewDepGraph()
 	for _, s := range f.sheets {
 		for _, r := range s.rows {

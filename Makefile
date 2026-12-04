@@ -156,10 +156,36 @@ install: ## Install the wb CLI locally
 	go install ./cmd/wb
 	$(call print_success,wb installed to $$(go env GOPATH)/bin/wb)
 
+.PHONY: web
+web: ## Build the in-browser editor (static/werkbook.wasm, wasm_exec.js, bin/werkbook-web)
+	$(call print_stage,Building werkbook.wasm)
+	GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/static/werkbook.wasm ./web/wasm
+	install -m 0644 "$$(go env GOROOT)/lib/wasm/wasm_exec.js" web/static/wasm_exec.js
+	$(call print_stage,Building werkbook-web)
+	go build -o bin/werkbook-web ./cmd/web
+	$(call print_success,Built bin/werkbook-web)
+
+.PHONY: web-smoke
+web-smoke: web ## Build the in-browser editor and run the Node smoke test of the WASM contract
+	$(call print_stage,Running WASM smoke test)
+	node web/smoke/smoke.mjs web/static
+	$(call print_success,Smoke test passed)
+
+# WEB_ADDR is the address that web-run listens on. The default is all
+# interfaces, so the editor opens from another host too (for example over
+# Tailscale); set WEB_ADDR=localhost:8080 to keep it on this machine.
+WEB_ADDR ?= :8080
+
+.PHONY: web-run
+web-run: web ## Build the in-browser editor and serve it on port 8080 of all interfaces (WEB_ADDR), with rebuild and page reload on change
+	$(call print_stage,Starting werkbook-web)
+	bin/werkbook-web -addr $(WEB_ADDR) -dev web/static -watch .
+
 .PHONY: clean
 clean: ## Remove generated artifacts
 	$(call print_stage,Cleaning)
 	rm -f coverage.out coverage.html
+	rm -f web/static/werkbook.wasm web/static/wasm_exec.js bin/werkbook-web
 
 .PHONY: interop
 interop: ## Fast parity rerun against ../testdata (use ONLY=fixture/id)

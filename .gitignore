@@ -5,8 +5,14 @@
 *.so
 *.dylib
 *.xlsx
+!/testdata/charts/**/*.xlsx
 /wb
 /count_formula_tests
+/bin/
+
+# web build outputs (make web)
+/web/static/werkbook.wasm
+/web/static/wasm_exec.js
 
 # Test binary
 *.test
