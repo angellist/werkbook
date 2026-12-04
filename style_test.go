@@ -105,6 +105,13 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	if style == nil || style.NumFmt != money.NumFmt {
 		t.Fatalf("cached B2 style = %+v, want %s", style, money.NumFmt)
 	}
+	cloned, err := New().CloneSheetFrom(cachedSheet, "Clone")
+	must(err)
+	style, err = cloned.GetStyle("B2")
+	must(err)
+	if style == nil || style.NumFmt != money.NumFmt {
+		t.Fatalf("cloned B2 style = %+v, want %s", style, money.NumFmt)
+	}
 	cachedData := read(write(cached))
 	cell := cachedData.Sheets[0].Rows[1].Cells[0]
 	if cell.Ref != "B2" || cell.Value != "2" || !cell.IsSpillFollower || cell.StyleIdx == 0 || cachedData.Styles[cell.StyleIdx].NumFmt != money.NumFmt {
