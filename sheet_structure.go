@@ -60,6 +60,7 @@ type StructuralUndo struct {
 
 	frozenRows, frozenCols int
 	freezeTopLeft          string
+	freezeTopLeftReset     bool
 
 	// markBefore and markAfter are the change marks of the workbook before
 	// and after the edit. Undo runs only at markAfter, and gives the
@@ -172,19 +173,20 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 	lostColumns := s.removedTableColumns(e, tableDefs)
 
 	u := &StructuralUndo{
-		sheet:         s,
-		edit:          e,
-		merges:        s.merges,
-		definedNames:  append([]formula.DefinedNameInfo(nil), f.definedNames...),
-		tables:        f.tables,
-		tableDefs:     f.tableDefs,
-		charts:        f.snapshotCharts(),
-		drawings:      f.snapshotDrawings(),
-		spillAnchors:  s.copySpillAnchors(),
-		frozenRows:    s.frozenRows,
-		frozenCols:    s.frozenCols,
-		freezeTopLeft: s.freezeTopLeft,
-		markBefore:    f.changes,
+		sheet:              s,
+		edit:               e,
+		merges:             s.merges,
+		definedNames:       append([]formula.DefinedNameInfo(nil), f.definedNames...),
+		tables:             f.tables,
+		tableDefs:          f.tableDefs,
+		charts:             f.snapshotCharts(),
+		drawings:           f.snapshotDrawings(),
+		spillAnchors:       s.copySpillAnchors(),
+		frozenRows:         s.frozenRows,
+		frozenCols:         s.frozenCols,
+		freezeTopLeft:      s.freezeTopLeft,
+		freezeTopLeftReset: s.freezeTopLeftReset,
+		markBefore:         f.changes,
 	}
 	if cols {
 		u.colWidths = s.colWidths
@@ -274,8 +276,9 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 	} else {
 		s.frozenRows = shiftedFrozenCount(e, s.frozenRows)
 	}
-	if s.frozenRows != u.frozenRows || s.frozenCols != u.frozenCols {
-		s.freezeTopLeft = ""
+	s.freezeTopLeft = shiftedFreezeTopLeft(e, s.freezeTopLeft)
+	if u.freezeTopLeft != "" && s.freezeTopLeft == "" {
+		s.freezeTopLeftReset = true
 	}
 
 	f.rebuildFormulaState()
@@ -343,6 +346,7 @@ func (u *StructuralUndo) Undo() error {
 	}
 	s.frozenRows, s.frozenCols = u.frozenRows, u.frozenCols
 	s.freezeTopLeft = u.freezeTopLeft
+	s.freezeTopLeftReset = u.freezeTopLeftReset
 	f.definedNames = u.definedNames
 	f.tables = u.tables
 	f.tableDefs = u.tableDefs
@@ -361,6 +365,30 @@ func (u *StructuralUndo) Undo() error {
 	// The workbook is in the state from before the edit again.
 	f.changes = u.markBefore
 	return nil
+}
+
+func shiftedFreezeTopLeft(e formula.StructuralEdit, ref string) string {
+	if ref == "" {
+		return ""
+	}
+	col, row, err := CellNameToCoordinates(ref)
+	if err != nil {
+		return ""
+	}
+	axis := &row
+	if e.Cols {
+		axis = &col
+	}
+	pos, _, gone := e.ShiftSpan(*axis, *axis)
+	if gone {
+		return ""
+	}
+	if pos == *axis {
+		return ref
+	}
+	*axis = pos
+	ref, _ = CoordinatesToCellName(col, row)
+	return ref
 }
 
 // shiftedFrozenCount returns the number of frozen rows or columns after the

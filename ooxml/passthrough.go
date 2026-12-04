@@ -139,95 +139,96 @@ func captureRootAttrsAndExtras(
 	known func(string) bool,
 	orderKey func(string, int) int,
 ) ([]RawAttr, []RawElement, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	prev := int64(0)
-	depth := 0
-	lastKnown := -1
-	seq := 0
-
-	type captureState struct {
-		name     string
-		start    int64
-		orderKey int
-		seq      int
-		depth    int
+	tokens := newPassthroughTokens(data, known, orderKey)
+	if err := tokens.drain(); err != nil {
+		return nil, nil, err
 	}
-	var capture *captureState
-	var rootAttrs []RawAttr
-	var extras []RawElement
+	return tokens.attrs, tokens.extras, nil
+}
 
-	for {
-		tok, err := dec.RawToken()
-		off := dec.InputOffset()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, nil, err
-		}
+func decodeWithPassthrough[T any](data []byte, known func(string) bool, orderKey func(string, int) int) (T, []RawAttr, []RawElement, error) {
+	var value T
+	tokens := newPassthroughTokens(data, known, orderKey)
+	if err := xml.NewTokenDecoder(tokens).Decode(&value); err != nil {
+		return value, nil, nil, err
+	}
+	if err := tokens.drain(); err != nil {
+		return value, nil, nil, err
+	}
+	return value, tokens.attrs, tokens.extras, nil
+}
 
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if depth == 0 {
-				rootAttrs = make([]RawAttr, 0, len(t.Attr))
-				for _, attr := range t.Attr {
-					rootAttrs = append(rootAttrs, RawAttr{
-						Name:  rawTokenName(attr.Name),
-						Value: attr.Value,
-					})
+// passthroughTokens records exact XML slices before the outer decoder resolves
+// namespace prefixes or interprets modeled elements.
+type passthroughTokens struct {
+	dec       *xml.Decoder
+	data      []byte
+	known     func(string) bool
+	orderKey  func(string, int) int
+	lastKnown int
+	depth     int
+	seq       int
+	attrs     []RawAttr
+	extras    []RawElement
+	start     int64
+	pending   RawElement
+}
+
+func newPassthroughTokens(data []byte, known func(string) bool, orderKey func(string, int) int) *passthroughTokens {
+	return &passthroughTokens{
+		dec: xml.NewDecoder(bytes.NewReader(data)), data: data,
+		known: known, orderKey: orderKey, lastKnown: -1,
+	}
+}
+
+func (p *passthroughTokens) Token() (xml.Token, error) {
+	start := p.dec.InputOffset()
+	tok, err := p.dec.RawToken()
+	if err != nil {
+		return nil, err
+	}
+	switch t := tok.(type) {
+	case xml.StartElement:
+		switch p.depth {
+		case 0:
+			p.attrs = make([]RawAttr, 0, len(t.Attr))
+			for _, attr := range t.Attr {
+				p.attrs = append(p.attrs, RawAttr{Name: rawTokenName(attr.Name), Value: attr.Value})
+			}
+		case 1:
+			name := rawTokenName(t.Name)
+			key := p.orderKey(name, p.lastKnown)
+			if p.known(name) {
+				if key >= 0 {
+					p.lastKnown = key
 				}
 			} else {
-				if capture != nil {
-					capture.depth++
-				} else if depth == 1 {
-					name := rawTokenName(t.Name)
-					if known(name) {
-						if key := orderKey(name, lastKnown); key >= 0 {
-							lastKnown = key
-						}
-					} else {
-						key := orderKey(name, lastKnown)
-						raw := data[prev:off]
-						if bytes.HasSuffix(raw, []byte("/>")) {
-							extras = append(extras, RawElement{
-								Name:     name,
-								XML:      string(raw),
-								OrderKey: key,
-								Seq:      seq,
-							})
-						} else {
-							capture = &captureState{
-								name:     name,
-								start:    prev,
-								orderKey: key,
-								seq:      seq,
-								depth:    1,
-							}
-						}
-					}
-					seq++
-				}
+				p.start = start
+				p.pending = RawElement{Name: name, OrderKey: key, Seq: p.seq}
 			}
-			depth++
-		case xml.EndElement:
-			depth--
-			if capture != nil {
-				capture.depth--
-				if capture.depth == 0 {
-					extras = append(extras, RawElement{
-						Name:     capture.name,
-						XML:      string(data[capture.start:off]),
-						OrderKey: capture.orderKey,
-						Seq:      capture.seq,
-					})
-					capture = nil
-				}
-			}
+			p.seq++
 		}
-		prev = off
+		p.depth++
+	case xml.EndElement:
+		p.depth--
+		if p.depth == 1 && p.pending.Name != "" {
+			p.pending.XML = string(p.data[p.start:p.dec.InputOffset()])
+			p.extras = append(p.extras, p.pending)
+			p.pending = RawElement{}
+		}
 	}
+	return tok, nil
+}
 
-	return rootAttrs, extras, nil
+func (p *passthroughTokens) drain() error {
+	for {
+		if _, err := p.Token(); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
 }
 
 func rawAttrsToXML(attrs []RawAttr) []xml.Attr {

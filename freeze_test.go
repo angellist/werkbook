@@ -435,8 +435,6 @@ func TestCopySheetCopiesTheFreeze(t *testing.T) {
 	}
 }
 
-// The frozen rows and columns are the span 1..n: an insert in the span makes
-// it larger and a delete makes it smaller.
 func TestLegacyFreezePaneWithStructuralEdit(t *testing.T) {
 	f := New()
 	s := f.Sheet("Sheet1")
@@ -449,8 +447,8 @@ func TestLegacyFreezePaneWithStructuralEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.GetFreezePane(); got == nil || got.YSplit != 3 {
-		t.Fatalf("GetFreezePane after insert = %+v, want 3 frozen rows", got)
+	if got := s.GetFreezePane(); got == nil || got.YSplit != 3 || got.TopLeftCell != "D8" {
+		t.Fatalf("GetFreezePane after insert = %+v, want 3 frozen rows and D8", got)
 	}
 	if err := undo.Undo(); err != nil {
 		t.Fatal(err)
@@ -465,6 +463,39 @@ func TestLegacyFreezePaneWithStructuralEdit(t *testing.T) {
 	}
 }
 
+func TestLegacyFreezeScrollPositionFollowsStructuralEdits(t *testing.T) {
+	f := New()
+	s := f.Sheet("Sheet1")
+	s.SetFreezePane(&FreezePane{XSplit: 1, YSplit: 2, TopLeftCell: "D7"})
+	for _, tt := range []struct {
+		edit   func(*Sheet, int, int) (*StructuralUndo, error)
+		at     int
+		scroll string
+	}{
+		{(*Sheet).InsertRows, 4, "D8"},
+		{(*Sheet).InsertCols, 3, "E8"},
+		{(*Sheet).DeleteRows, 6, "E7"},
+		{(*Sheet).DeleteCols, 5, "B3"},
+	} {
+		if _, err := tt.edit(s, tt.at, 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.GetFreezePane(); got == nil || got.XSplit != 1 || got.YSplit != 2 || got.TopLeftCell != tt.scroll {
+			t.Fatalf("GetFreezePane = %+v, want splits (1, 2) and %s", got, tt.scroll)
+		}
+		reopened, err := OpenReader(bytes.NewReader(freezeTestSave(t, f)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reopened.Sheet("Sheet1").GetFreezePane(); got == nil || got.TopLeftCell != tt.scroll {
+			t.Fatalf("reopened GetFreezePane = %+v, want %s", got, tt.scroll)
+		}
+		f, s = reopened, reopened.Sheet("Sheet1")
+	}
+}
+
+// The frozen rows and columns are the span 1..n: an insert in the span makes
+// it larger and a delete makes it smaller.
 func TestStructuralEditFreezePanes(t *testing.T) {
 	tests := []struct {
 		name               string

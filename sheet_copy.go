@@ -32,6 +32,7 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 	dst.visible = src.visible
 	dst.frozenRows, dst.frozenCols = src.frozenRows, src.frozenCols
 	dst.freezeTopLeft = src.freezeTopLeft
+	dst.freezeTopLeftReset = src.freezeTopLeftReset
 
 	for col, width := range src.colWidths {
 		dst.colWidths[col] = width

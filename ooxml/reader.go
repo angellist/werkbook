@@ -54,6 +54,7 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 	recognizedPaths["xl/_rels/workbook.xml.rels"] = struct{}{}
 	recognizedPaths["xl/styles.xml"] = struct{}{}
 	recognizedPaths["docProps/app.xml"] = struct{}{}
+	recognizedPaths["xl/calcChain.xml"] = struct{}{}
 
 	// Parse workbook relationships to find sheet paths.
 	wbRels, err := readXML[xlsxRelationships](files, "xl/_rels/workbook.xml.rels")
@@ -68,6 +69,14 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 			sheetRels[rel.ID] = rel.Target
 		case RelTypeStyles, RelTypeStylesStrict, RelTypeSharedStr, RelTypeSharedStrStrict, RelTypeSheetMetadata, RelTypeSheetMetadataStrict:
 			// recognized workbook-level relationships
+		case NSOfficeDocument + "/calcChain", NSOfficeDocumentStrict + "/calcChain":
+			if rel.TargetMode != "External" {
+				target := strings.TrimPrefix(rel.Target, "/")
+				if target == rel.Target {
+					target = resolveRelativePath("xl", target)
+				}
+				recognizedPaths[target] = struct{}{}
+			}
 		default:
 			extraWorkbookRels = append(extraWorkbookRels, opaqueRelFromXML(rel))
 		}
@@ -78,11 +87,7 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read workbook: %w", err)
 	}
-	wb, err := unmarshalXMLBytes[xlsxWorkbook](wbRaw, "xl/workbook.xml")
-	if err != nil {
-		return nil, fmt.Errorf("read workbook: %w", err)
-	}
-	workbookRootAttrs, workbookExtraElements, err := captureRootAttrsAndExtras(
+	wb, workbookRootAttrs, workbookExtraElements, err := decodeWithPassthrough[xlsxWorkbook](
 		wbRaw,
 		func(name string) bool {
 			switch name {
@@ -98,7 +103,7 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 		workbookOrderKey,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("capture workbook passthrough: %w", err)
+		return nil, fmt.Errorf("read workbook: %w", err)
 	}
 
 	// Parse shared string table (may not exist).
@@ -199,11 +204,7 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 			return nil, fmt.Errorf("read sheet %q: %w", s.Name, err)
 		}
 		recognizedPaths[path] = struct{}{}
-		ws, err := unmarshalXMLBytes[xlsxWorksheet](wsRaw, path)
-		if err != nil {
-			return nil, fmt.Errorf("read sheet %q: %w", s.Name, err)
-		}
-		rootAttrs, extraElements, err := captureRootAttrsAndExtras(
+		ws, rootAttrs, extraElements, err := decodeWithPassthrough[xlsxWorksheet](
 			wsRaw,
 			func(name string) bool {
 				switch name {
@@ -216,7 +217,7 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 			worksheetOrderKey,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("capture sheet %q passthrough: %w", s.Name, err)
+			return nil, fmt.Errorf("read sheet %q: %w", s.Name, err)
 		}
 
 		sd := SheetData{

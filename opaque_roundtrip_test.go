@@ -14,6 +14,35 @@ import (
 
 const testXMLHeader = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n"
 
+func TestOpenSaveDropsStaleCalcChain(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "source.xlsx"), filepath.Join(dir, "saved.xlsx")
+	writeOpaquePassthroughFixture(t, src)
+	f, err := werkbook.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.Sheet("Sheet1")
+	if got, err := s.GetFormula("B1"); err != nil || got != "1+1" {
+		t.Fatalf("input formula = %q, %v; want 1+1", got, err)
+	}
+	if err := s.SetValue("B1", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SaveAs(dst); err != nil {
+		t.Fatal(err)
+	}
+	saved := zipEntries(t, dst)
+	if _, ok := saved["xl/calcChain.xml"]; ok {
+		t.Error("saved workbook still has xl/calcChain.xml")
+	}
+	for _, name := range []string{"xl/_rels/workbook.xml.rels", "[Content_Types].xml"} {
+		if body, ok := saved[name]; !ok || bytes.Contains(body, []byte("calcChain")) {
+			t.Errorf("%s missing or still refers to the calculation chain: %s", name, body)
+		}
+	}
+}
+
 func TestOpenSavePreservesOpaqueOOXMLParts(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "template.xlsx")
@@ -190,6 +219,7 @@ func writeOpaquePassthroughFixture(t *testing.T, path string) {
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>
@@ -214,7 +244,10 @@ func writeOpaquePassthroughFixture(t *testing.T, path string) {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+  <Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain" Target="calcChain.xml"/>
 </Relationships>`)
+
+	writeEntry("xl/calcChain.xml", testXMLHeader+`<calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="B1" i="1"/></calcChain>`)
 
 	writeEntry("xl/styles.xml", testXMLHeader+`<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac" mc:Ignorable="x14ac">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
@@ -232,7 +265,7 @@ func writeOpaquePassthroughFixture(t *testing.T, path string) {
   <sheetData>
     <row r="1">
       <c r="A1" t="inlineStr"><is><t>Header</t></is></c>
-      <c r="B1"><v>1</v></c>
+      <c r="B1"><f>1+1</f><v>2</v></c>
     </row>
   </sheetData>
   <conditionalFormatting sqref="B2"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>

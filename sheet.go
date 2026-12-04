@@ -42,6 +42,7 @@ type Sheet struct {
 	// frozenRows and frozenCols are the frozen pane of the sheet view.
 	frozenRows, frozenCols int
 	freezeTopLeft          string
+	freezeTopLeftReset     bool
 	maxRow, maxCol         int
 	extentsValid           bool
 }
@@ -96,6 +97,7 @@ func (s *Sheet) SetFreezePanes(rows, cols int) error {
 	}
 	if rows != s.frozenRows || cols != s.frozenCols {
 		s.freezeTopLeft = ""
+		s.freezeTopLeftReset = true
 	}
 	s.frozenRows, s.frozenCols = rows, cols
 	s.file.changes++
@@ -424,6 +426,8 @@ func (s *Sheet) GetFreezePane() *FreezePane {
 }
 
 // SetFreezePane sets the freeze-pane configuration. Pass nil to remove.
+// Panes with out-of-range splits are ignored. Use SetFreezePanes to get a
+// validation error.
 func (s *Sheet) SetFreezePane(fp *FreezePane) {
 	if fp == nil {
 		_ = s.SetFreezePanes(0, 0)
@@ -431,6 +435,7 @@ func (s *Sheet) SetFreezePane(fp *FreezePane) {
 	}
 	if err := s.SetFreezePanes(fp.YSplit, fp.XSplit); err == nil {
 		s.freezeTopLeft = fp.TopLeftCell
+		s.freezeTopLeftReset = fp.TopLeftCell == ""
 	}
 }
 
@@ -899,6 +904,9 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 	}
 	if s.freezeTopLeft != "" {
 		sd.FreezePane = &ooxml.FreezePaneData{TopLeftCell: s.freezeTopLeft}
+	} else if s.freezeTopLeftReset && (s.frozenRows != 0 || s.frozenCols != 0) {
+		ref, _ := CoordinatesToCellName(s.frozenCols+1, s.frozenRows+1)
+		sd.FreezePane = &ooxml.FreezePaneData{TopLeftCell: ref}
 	}
 	return sd
 }
