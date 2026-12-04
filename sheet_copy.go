@@ -71,13 +71,14 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 
 func cloneCell(src *Cell) *Cell {
 	clone := &Cell{
-		col:                 src.col,
-		value:               src.value,
-		formula:             src.formula,
-		isArrayFormula:      src.isArrayFormula,
-		dynamicArraySpill:   src.dynamicArraySpill,
-		cachedSpillFollower: src.cachedSpillFollower,
-		style:               cloneStyle(src.style),
+		col:               src.col,
+		formula:           src.formula,
+		isArrayFormula:    src.isArrayFormula,
+		dynamicArraySpill: src.dynamicArraySpill,
+		style:             cloneStyle(src.style),
+	}
+	if !src.cachedSpillFollower {
+		clone.value = src.value
 	}
 	if clone.formula != "" {
 		clone.dirty = true

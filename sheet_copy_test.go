@@ -1,10 +1,54 @@
 package werkbook
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/jpoz/werkbook/ooxml"
 )
+
+func TestCloneSheetFromDoesNotBlockSpillWithCachedFollowers(t *testing.T) {
+	f := New()
+	s := f.Sheet("Sheet1")
+	if err := s.SetFormula("A1", "SEQUENCE(2)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := OpenReader(bytes.NewReader(buf.Bytes()), WithSpillCache())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := New()
+	s, err = dst.CloneSheetFrom(cached.Sheet("Sheet1"), "Clone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if _, err := dst.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	written, err := ooxml.ReadWorkbook(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := written.Sheets[1]
+	if sheet.Name != "Clone" || len(sheet.Rows) == 0 || len(sheet.Rows[0].Cells) == 0 {
+		t.Fatalf("saved clone is missing its anchor: %+v", sheet)
+	}
+	if cell := sheet.Rows[0].Cells[0]; cell.Ref != "A1" || cell.FormulaRef != "A1:A2" {
+		t.Fatalf("cloned spill lost its range on save: %+v", sheet.Rows)
+	}
+	got, err := s.GetValue("A2")
+	if err != nil || got.Type != TypeNumber || got.Number != 2 {
+		t.Fatalf("cloned follower A2 = %+v, %v; want 2", got, err)
+	}
+}
 
 func TestCopySheetPreservesCellsAndMetadata(t *testing.T) {
 	f := New(FirstSheet("Source"))
