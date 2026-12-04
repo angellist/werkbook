@@ -7,6 +7,31 @@ import (
 	"github.com/jpoz/werkbook/ooxml"
 )
 
+func TestWithSpillCacheReadsUncachedFollower(t *testing.T) {
+	data := &ooxml.WorkbookData{
+		Sheets: []ooxml.SheetData{{Name: "Sheet1", Rows: []ooxml.RowData{
+			{Num: 1, Cells: []ooxml.CellData{{Ref: "A1", Formula: "SEQUENCE(2)", FormulaRef: "A1:A2", IsDynamicArray: true, Value: "1"}}},
+			{Num: 2, Cells: []ooxml.CellData{{Ref: "A2", IsSpillFollower: true, Type: "str"}}},
+		}}},
+	}
+	var buf bytes.Buffer
+	if err := ooxml.WriteWorkbook(&buf, data); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenReader(bytes.NewReader(buf.Bytes()), WithSpillCache())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.Sheet("Sheet1")
+	if s.rows[2].cells[1].cachedSpillFollower {
+		t.Fatal("A2 was marked cached without an XLSX value")
+	}
+	got, err := s.GetValue("A2")
+	if err != nil || got.Type != TypeNumber || got.Number != 2 {
+		t.Fatalf("A2 = %+v, %v; want live spill value 2", got, err)
+	}
+}
+
 func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	f := New()
 	s := f.Sheet("Sheet1")

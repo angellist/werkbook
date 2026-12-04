@@ -61,14 +61,6 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 			copiedKey := cellKey{sheet: dst.name, col: key.col, row: key.row}
 			copiedState := *state
 			dst.spill.anchors[copiedKey] = &copiedState
-			if state.hasCachedFollowers {
-				if row := dst.rows[key.row]; row != nil {
-					if cell := row.cells[key.col]; isDynamicArrayAnchor(cell) && cell.value.Type != TypeEmpty {
-						cell.cachedGen = f.calcGen
-						cell.dirty = false
-					}
-				}
-			}
 		}
 		dst.invalidateSpillOverlay()
 	}
@@ -79,13 +71,12 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 
 func cloneCell(src *Cell) *Cell {
 	clone := &Cell{
-		col:                 src.col,
-		value:               src.value,
-		formula:             src.formula,
-		isArrayFormula:      src.isArrayFormula,
-		dynamicArraySpill:   src.dynamicArraySpill,
-		cachedSpillFollower: src.cachedSpillFollower,
-		style:               cloneStyle(src.style),
+		col:               src.col,
+		value:             src.value,
+		formula:           src.formula,
+		isArrayFormula:    src.isArrayFormula,
+		dynamicArraySpill: src.dynamicArraySpill,
+		style:             cloneStyle(src.style),
 	}
 	if clone.formula != "" {
 		clone.dirty = true
