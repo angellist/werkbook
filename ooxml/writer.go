@@ -349,16 +349,20 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 		}
 	}
 
-	// Populate column widths.
+	// Populate column widths and default styles.
 	if len(sd.ColWidths) > 0 {
 		ws.Cols = &xlsxCols{}
 		for _, cw := range sd.ColWidths {
-			ws.Cols.Col = append(ws.Cols.Col, xlsxCol{
-				Min:         cw.Min,
-				Max:         cw.Max,
-				Width:       cw.Width,
-				CustomWidth: 1,
-			})
+			col := xlsxCol{Min: cw.Min, Max: cw.Max}
+			if cw.HasWidth || cw.Width != 0 {
+				width := cw.Width
+				col.Width = &width
+				col.CustomWidth = 1
+			}
+			if cw.StyleIdx > 0 && cw.StyleIdx < len(styleIndexMap) {
+				col.Style = styleIndexMap[cw.StyleIdx]
+			}
+			ws.Cols.Col = append(ws.Cols.Col, col)
 		}
 	}
 	if len(sd.MergeCells) > 0 {
@@ -386,7 +390,11 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 			c := xlsxC{
 				R: cd.Ref,
 				T: cd.Type,
-				V: cd.Value,
+			}
+			if cd.Type == "inlineStr" && cd.HasValue {
+				c.IS = &xlsxIS{T: cd.Value}
+			} else if cd.Value != "" || cd.HasValue {
+				c.V = &cd.Value
 			}
 			if cd.Formula != "" {
 				c.FE = &xlsxF{Text: cd.Formula}

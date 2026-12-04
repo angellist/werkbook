@@ -6,14 +6,14 @@ import (
 )
 
 type xlsxWorksheet struct {
-	XMLName    xml.Name         `xml:"worksheet"`
-	Xmlns      string           `xml:"xmlns,attr"`
-	XmlnsR     string           `xml:"xmlns:r,attr,omitempty"`
-	SheetViews *xlsxSheetViews  `xml:"sheetViews,omitempty"`
-	Cols       *xlsxCols        `xml:"cols,omitempty"`
-	SheetData  xlsxSheetData    `xml:"sheetData"`
-	MergeCells *xlsxMergeCells  `xml:"mergeCells,omitempty"`
-	TableParts *xlsxTableParts  `xml:"tableParts,omitempty"`
+	XMLName    xml.Name        `xml:"worksheet"`
+	Xmlns      string          `xml:"xmlns,attr"`
+	XmlnsR     string          `xml:"xmlns:r,attr,omitempty"`
+	SheetViews *xlsxSheetViews `xml:"sheetViews,omitempty"`
+	Cols       *xlsxCols       `xml:"cols,omitempty"`
+	SheetData  xlsxSheetData   `xml:"sheetData"`
+	MergeCells *xlsxMergeCells `xml:"mergeCells,omitempty"`
+	TableParts *xlsxTableParts `xml:"tableParts,omitempty"`
 }
 
 type xlsxSheetViews struct {
@@ -21,7 +21,7 @@ type xlsxSheetViews struct {
 }
 
 type xlsxSheetView struct {
-	TabSelected   ooxmlBool  `xml:"tabSelected,attr,omitempty"`
+	TabSelected    ooxmlBool `xml:"tabSelected,attr,omitempty"`
 	WorkbookViewID int       `xml:"workbookViewId,attr"`
 	Pane           *xlsxPane `xml:"pane,omitempty"`
 }
@@ -67,8 +67,9 @@ func (b *ooxmlBool) UnmarshalXMLAttr(attr xml.Attr) error {
 type xlsxCol struct {
 	Min         int       `xml:"min,attr"`
 	Max         int       `xml:"max,attr"`
-	Width       float64   `xml:"width,attr"`
+	Width       *float64  `xml:"width,attr,omitempty"`
 	CustomWidth ooxmlBool `xml:"customWidth,attr,omitempty"`
+	Style       int       `xml:"style,attr,omitempty"`
 }
 
 type xlsxMergeCells struct {
@@ -97,8 +98,8 @@ type xlsxC struct {
 	S  int     `xml:"s,attr,omitempty"`
 	T  string  `xml:"t,attr,omitempty"`
 	CM int     `xml:"cm,attr,omitempty"` // cell metadata index; in practice, non-zero means XLDAPR dynamic array
-	FE *xlsxF  `xml:"f,omitempty"` // formula element with attributes
-	V  string  `xml:"v,omitempty"`
+	FE *xlsxF  `xml:"f,omitempty"`       // formula element with attributes
+	V  *string `xml:"v,omitempty"`
 	IS *xlsxIS `xml:"is,omitempty"`
 }
 
