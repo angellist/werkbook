@@ -27,7 +27,7 @@ func NewLexer(formula string) *Lexer {
 // Tokenize returns all tokens for the formula, ending with TokEOF.
 func Tokenize(formula string) ([]Token, error) {
 	l := NewLexer(formula)
-	var tokens []Token
+	tokens := make([]Token, 0, 4)
 	for {
 		tok, err := l.Next()
 		if err != nil {
@@ -51,7 +51,8 @@ func (l *Lexer) Next() (Token, error) {
 	// previously emitted token and this one becomes a TokIntersect only when
 	// both sides are reference-like.
 	if l.pendInt && canPrecedeIntersect(l.prev, l.prevVal) && canFollowIntersect(tok.Type, tok.Value) {
-		intersectTok := Token{Type: TokIntersect, Value: " ", Pos: l.pendPos}
+		// The intersect token covers the whitespace before tok.
+		intersectTok := Token{Type: TokIntersect, Value: " ", Pos: l.pendPos, End: tok.Pos}
 		l.pendInt = false
 		l.pendPos = 0
 		l.buf = tok
@@ -69,6 +70,7 @@ func (l *Lexer) Next() (Token, error) {
 
 // nextRaw reads the next token from the input stream, detecting leading
 // whitespace and recording it as a potential intersection hint via pendInt.
+// It is the single place that sets Token.End.
 func (l *Lexer) nextRaw() (Token, error) {
 	if l.hasBuf {
 		t := l.buf
@@ -77,6 +79,16 @@ func (l *Lexer) nextRaw() (Token, error) {
 		return t, nil
 	}
 	l.skipWhitespaceTracking()
+	tok, err := l.lexToken()
+	if err != nil {
+		return tok, err
+	}
+	tok.End = l.pos
+	return tok, nil
+}
+
+// lexToken reads one token at the current position (after whitespace).
+func (l *Lexer) lexToken() (Token, error) {
 
 	if l.pos >= len(l.src) {
 		return Token{Type: TokEOF, Pos: l.pos}, nil
@@ -89,9 +101,19 @@ func (l *Lexer) nextRaw() (Token, error) {
 		return l.lexString()
 	}
 
-	// Error literal: #DIV/0!, #N/A, etc.
+	// A '#' starts an error literal (#DIV/0!, #N/A). Directly after a
+	// reference, a '#' that starts no error literal is the spill operator
+	// (A1#): the full array that the formula in A1 spills. The error
+	// literal has priority, so text that had tokens before the operator
+	// existed keeps the same tokens.
 	if ch == '#' {
-		return l.lexError()
+		start := l.pos
+		tok, err := l.lexError()
+		if err != nil && l.prev == TokCellRef && !l.pendInt {
+			l.pos = start + 1
+			return Token{Type: TokSpill, Value: "#", Pos: start}, nil
+		}
+		return tok, err
 	}
 
 	// Array braces.
@@ -342,6 +364,18 @@ func (l *Lexer) lexIdentOrRef() (Token, error) {
 	}
 	alpha := string(l.src[alphaStart:l.pos])
 
+	// Absolute row-only reference: $1, as in the row ranges $1:$3, 1:$3 and
+	// $1:3 (print titles use this form). The parser accepts it only as an
+	// endpoint of a range.
+	if hasDollar && len(alpha) == 0 {
+		digitStart := l.pos
+		l.consumeDigits()
+		if l.pos > digitStart && (l.pos >= len(l.src) || !isIdentContinue(l.src[l.pos])) {
+			return Token{Type: TokCellRef, Value: string(l.src[start:l.pos]), Pos: start}, nil
+		}
+		return Token{}, fmt.Errorf("unexpected '$' at position %d", start)
+	}
+
 	// Check for pure-alpha sheet reference: Name!CellRef (e.g. Sheet!A1)
 	// Also check for 3D reference: Name:Name!CellRef (e.g. Sheet:Sheet5!A1)
 	if !hasDollar && l.pos < len(l.src) && l.src[l.pos] == '!' {
@@ -534,12 +568,6 @@ func (l *Lexer) consumeDigits() {
 	}
 }
 
-func (l *Lexer) skipWhitespace() {
-	for l.pos < len(l.src) && (l.src[l.pos] == ' ' || l.src[l.pos] == '\t' || l.src[l.pos] == '\n' || l.src[l.pos] == '\r') {
-		l.pos++
-	}
-}
-
 // skipWhitespaceTracking skips whitespace like skipWhitespace but records a
 // pending intersect hint if any whitespace was consumed.
 func (l *Lexer) skipWhitespaceTracking() {
@@ -557,7 +585,7 @@ func (l *Lexer) skipWhitespaceTracking() {
 // as the left operand of an intersection (i.e. produces a reference).
 func canPrecedeIntersect(t TokenType, _ string) bool {
 	switch t {
-	case TokCellRef, TokRParen:
+	case TokCellRef, TokRParen, TokSpill:
 		return true
 	}
 	return false

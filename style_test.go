@@ -72,7 +72,6 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 	must(s.SetColumnStyle("B", money))
 	must(s.SetColumnWidth("B", 24))
 	must(s.SetColumnStyle("Z", money))
-	must(s.SetColumnWidth("Y", 0))
 	if s.MaxRow() != 0 || s.MaxCol() != 0 {
 		t.Fatalf("column styling expanded sheet to %d rows, %d columns", s.MaxRow(), s.MaxCol())
 	}
@@ -94,7 +93,13 @@ func TestColumnStyleSpillRoundTrip(t *testing.T) {
 		return got
 	}
 	// Reopen before calculation, as ACE does with its generated template.
-	loaded, err := OpenReader(bytes.NewReader(write(f)))
+	source := f.buildWorkbookData()
+	source.Sheets[0].ColWidths = append(source.Sheets[0].ColWidths, ooxml.ColWidthData{
+		Min: 25, Max: 25, HasWidth: true,
+	})
+	var sourceXLSX bytes.Buffer
+	must(ooxml.WriteWorkbook(&sourceXLSX, source))
+	loaded, err := OpenReader(bytes.NewReader(sourceXLSX.Bytes()))
 	must(err)
 	s = loaded.Sheet("Sheet1")
 	style, err := s.GetStyle("Z1048576")
@@ -392,6 +397,30 @@ func TestStyleDataToStyle_RoundTrip(t *testing.T) {
 	}
 	if result.NumFmt != original.NumFmt {
 		t.Errorf("NumFmt = %q, want %q", result.NumFmt, original.NumFmt)
+	}
+}
+
+func TestColumnStyleFollowsStructuralEditAndUndo(t *testing.T) {
+	s := New().Sheet("Sheet1")
+	if err := s.SetFormula("B1", "SEQUENCE(2)"); err != nil {
+		t.Fatal(err)
+	}
+	style := &Style{NumFmt: "0.00"}
+	if err := s.SetColumnStyle("B", style); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := s.InsertCols(2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetStyle("C2"); err != nil || got != style {
+		t.Fatalf("GetStyle(C2) after insertion = (%+v, %v), want column style", got, err)
+	}
+	if err := edit.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetStyle("B2"); err != nil || got != style {
+		t.Fatalf("GetStyle(B2) after undo = (%+v, %v), want column style", got, err)
 	}
 }
 

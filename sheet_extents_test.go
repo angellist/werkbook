@@ -66,6 +66,32 @@ func TestSheetStoredExtentsMutations(t *testing.T) {
 	check(s, 0, 0)
 }
 
+func TestSheetStoredExtentsAfterHeightRemovalAndCellRestore(t *testing.T) {
+	s := New().Sheet("Sheet1")
+	empty := s.SnapshotCell(3, 2)
+	if err := s.SetValue("C2", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRowHeight(6, 20); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.MaxRow(); got != 6 {
+		t.Fatalf("MaxRow = %d, want 6", got)
+	}
+	if err := s.SetRowHeight(6, 0); err != nil {
+		t.Fatal(err)
+	}
+	if row, col := s.MaxRow(), s.MaxCol(); row != 2 || col != 3 {
+		t.Fatalf("extents after height removal = (%d, %d), want (2, 3)", row, col)
+	}
+	if err := s.RestoreCell(3, 2, empty); err != nil {
+		t.Fatal(err)
+	}
+	if row, col := s.MaxRow(), s.MaxCol(); row != 0 || col != 0 {
+		t.Fatalf("extents after restoring empty cell = (%d, %d), want (0, 0)", row, col)
+	}
+}
+
 func TestSheetStoredExtentsSpills(t *testing.T) {
 	f := New()
 	s := f.Sheet("Sheet1")

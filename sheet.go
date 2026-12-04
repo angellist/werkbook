@@ -21,18 +21,30 @@ type FreezePane struct {
 
 // Sheet represents a single worksheet in the workbook.
 type Sheet struct {
-	file         *File
-	name         string
-	visible      bool
-	rows         map[int]*Row
-	colWidths    map[int]float64
-	colStyles    map[int]*Style
-	merges       []MergeRange
-	freezePane   *FreezePane
-	spill        spillOverlay
-	maxRow       int
-	maxCol       int
-	extentsValid bool
+	file          *File
+	name          string
+	visible       bool
+	rows          map[int]*Row
+	colWidths     map[int]float64
+	colStyles     map[int]*Style
+	merges        []MergeRange
+	rootAttrs     []ooxml.RawAttr
+	extraElements []ooxml.RawElement
+	extraRels     []ooxml.OpaqueRel
+	// charts are the charts that AddChart made. The charts of an opened
+	// file are in the passthrough drawing part of the sheet.
+	charts []*sheetChart
+	// fileCharts are the charts of the passthrough drawing part, set by
+	// loadFileCharts.
+	fileCharts       []*sheetChart
+	fileChartsLoaded bool
+	spill            spillOverlay
+	// frozenRows and frozenCols are the frozen pane of the sheet view.
+	frozenRows, frozenCols int
+	freezeTopLeft          string
+	freezeTopLeftReset     bool
+	maxRow, maxCol         int
+	extentsValid           bool
 }
 
 func newSheet(name string, file *File) *Sheet {
@@ -60,6 +72,58 @@ func (s *Sheet) Name() string {
 // Visible reports whether the sheet is visible.
 func (s *Sheet) Visible() bool {
 	return s.visible
+}
+
+// FreezePanes returns the frozen pane of the sheet: rows rows at the top and
+// cols columns at the left stay in view when the sheet scrolls. Both are 0
+// for a sheet that is not frozen.
+func (s *Sheet) FreezePanes() (rows, cols int) {
+	return s.frozenRows, s.frozenCols
+}
+
+// SetFreezePanes freezes rows rows at the top and cols columns at the left.
+// SetFreezePanes(0, 0) removes the freeze.
+//
+// The freeze is saved as <pane state="frozen"> of the first sheet view. The
+// other parts of the sheet views of a file are kept as they are while the
+// freeze is the freeze of the file; when it is different, the first view is
+// written again with its attributes and the new pane.
+func (s *Sheet) SetFreezePanes(rows, cols int) error {
+	if rows < 0 || rows >= MaxRows {
+		return fmt.Errorf("%w: %d frozen rows out of range [0, %d]", ErrInvalidCellRef, rows, MaxRows-1)
+	}
+	if cols < 0 || cols >= MaxColumns {
+		return fmt.Errorf("%w: %d frozen columns out of range [0, %d]", ErrInvalidCellRef, cols, MaxColumns-1)
+	}
+	if rows != s.frozenRows || cols != s.frozenCols {
+		s.freezeTopLeft = ""
+		s.freezeTopLeftReset = true
+	}
+	s.frozenRows, s.frozenCols = rows, cols
+	s.file.changes++
+	return nil
+}
+
+// PassthroughElementNames returns the names of the worksheet XML elements
+// that the library keeps as they are in the file and does not model, for
+// example "conditionalFormatting", "dataValidations" or "hyperlinks". The
+// list is sorted and has no duplicates.
+//
+// These elements are written back unchanged. An edit that moves cells
+// (InsertRows, DeleteCols, ...) does not adjust the cell addresses in them; a
+// caller can use the list to tell the user.
+func (s *Sheet) PassthroughElementNames() []string {
+	seen := make(map[string]bool, len(s.extraElements))
+	names := make([]string, 0, len(s.extraElements))
+	for _, el := range s.extraElements {
+		if el.Name == "" || seen[el.Name] {
+			continue
+		}
+		seen[el.Name] = true
+		names = append(names, el.Name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // SetValue sets the value of a cell by reference (e.g. "A1").
@@ -92,6 +156,7 @@ func (s *Sheet) SetValue(cell string, v any) error {
 	c.cachedGen = 0
 	c.rawCachedGen = 0
 	s.file.calcGen++
+	s.file.changes++
 	s.file.invalidateDependents(s.name, col, row)
 	return nil
 }
@@ -128,6 +193,7 @@ func (s *Sheet) SetFormula(cell string, f string) error {
 	c.rawCachedGen = 0
 	c.dirty = true
 	s.file.calcGen++
+	s.file.changes++
 	// Compile and register in dep graph.
 	node, parseErr := formula.Parse(src)
 	if parseErr == nil {
@@ -151,6 +217,7 @@ func (s *Sheet) SetStyle(cell string, style *Style) error {
 	r := s.ensureRow(row)
 	c := r.ensureCell(col)
 	c.style = style
+	s.file.changes++
 	return nil
 }
 
@@ -190,17 +257,37 @@ func (s *Sheet) SetColumnStyle(col string, style *Style) error {
 	} else {
 		s.colStyles[num] = style
 	}
+	s.file.changes++
 	return nil
 }
 
-// SetColumnWidth sets the width of a column by name (e.g. "A").
+// SetColumnWidth sets the width of a column by name (e.g. "A"). A width of
+// zero or less removes the custom width, so the column has the default width
+// and no <col> element is written for it.
 func (s *Sheet) SetColumnWidth(col string, width float64) error {
 	num, err := ColumnNameToNumber(col)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidCellRef, err)
 	}
+	s.file.changes++
+	if width <= 0 {
+		delete(s.colWidths, num)
+		return nil
+	}
 	s.colWidths[num] = width
 	return nil
+}
+
+// ColumnWidths returns the custom column widths by 1-based column number.
+// The map is a copy; columns with the default width are not in it.
+func (s *Sheet) ColumnWidths() map[int]float64 {
+	out := make(map[int]float64, len(s.colWidths))
+	for col, w := range s.colWidths {
+		if w > 0 {
+			out[col] = w
+		}
+	}
+	return out
 }
 
 // GetColumnWidth returns the width of a column by name, or 0 if not set.
@@ -212,10 +299,26 @@ func (s *Sheet) GetColumnWidth(col string) (float64, error) {
 	return s.colWidths[num], nil
 }
 
-// SetRowHeight sets the height of a row by 1-based row number.
+// SetRowHeight sets the height of a row by 1-based row number. A height of
+// zero or less removes the custom height. A row that then has no cells is
+// removed, so that a height that was set and removed does not make the used
+// range of the sheet larger.
 func (s *Sheet) SetRowHeight(row int, height float64) error {
 	if row < 1 || row > MaxRows {
 		return fmt.Errorf("%w: row %d out of range [1, %d]", ErrInvalidCellRef, row, MaxRows)
+	}
+	s.file.changes++
+	if height <= 0 {
+		r, ok := s.rows[row]
+		if !ok {
+			return nil
+		}
+		r.height = 0
+		if len(r.cells) == 0 && !r.hidden {
+			delete(s.rows, row)
+			s.extentsValid = false
+		}
+		return nil
 	}
 	r := s.ensureRow(row)
 	r.height = height
@@ -232,31 +335,6 @@ func (s *Sheet) GetRowHeight(row int) (float64, error) {
 		return 0, nil
 	}
 	return r.height, nil
-}
-
-// RemoveRow removes a row and shifts all following rows up by one.
-func (s *Sheet) RemoveRow(row int) error {
-	if row < 1 || row > MaxRows {
-		return fmt.Errorf("%w: row %d out of range [1, %d]", ErrInvalidCellRef, row, MaxRows)
-	}
-
-	newRows := make(map[int]*Row, len(s.rows))
-	for rn, r := range s.rows {
-		switch {
-		case rn < row:
-			newRows[rn] = r
-		case rn == row:
-			continue
-		default:
-			r.num = rn - 1
-			newRows[rn-1] = r
-		}
-	}
-	s.rows = newRows
-	s.extentsValid = false
-	s.adjustMergedRows(row)
-	s.file.rebuildFormulaState()
-	return nil
 }
 
 // RemoveRowsFrom removes row `start` and every row after it. Rows above are
@@ -280,6 +358,8 @@ func (s *Sheet) RemoveRowsFrom(start int) error {
 	if removed {
 		s.extentsValid = false
 		s.file.rebuildFormulaState()
+	} else {
+		s.file.changes++
 	}
 	return nil
 }
@@ -298,6 +378,7 @@ func (s *Sheet) SetRangeStyle(rangeRef string, style *Style) error {
 			cell.style = style
 		}
 	}
+	s.file.changes++
 	return nil
 }
 
@@ -321,6 +402,7 @@ func (s *Sheet) MergeCell(start, end string) error {
 		}
 	}
 	s.merges = append(s.merges, MergeRange{Start: startRef, End: endRef})
+	s.file.changes++
 	return nil
 }
 
@@ -333,21 +415,28 @@ func (s *Sheet) MergeCells() []MergeRange {
 
 // GetFreezePane returns the freeze-pane configuration, or nil if none is set.
 func (s *Sheet) GetFreezePane() *FreezePane {
-	if s.freezePane == nil {
+	if s.frozenRows == 0 && s.frozenCols == 0 {
 		return nil
 	}
-	cp := *s.freezePane
-	return &cp
+	topLeft := s.freezeTopLeft
+	if topLeft == "" {
+		topLeft, _ = CoordinatesToCellName(s.frozenCols+1, s.frozenRows+1)
+	}
+	return &FreezePane{XSplit: s.frozenCols, YSplit: s.frozenRows, TopLeftCell: topLeft}
 }
 
 // SetFreezePane sets the freeze-pane configuration. Pass nil to remove.
+// Panes with out-of-range splits are ignored. Use SetFreezePanes to get a
+// validation error.
 func (s *Sheet) SetFreezePane(fp *FreezePane) {
 	if fp == nil {
-		s.freezePane = nil
+		_ = s.SetFreezePanes(0, 0)
 		return
 	}
-	cp := *fp
-	s.freezePane = &cp
+	if err := s.SetFreezePanes(fp.YSplit, fp.XSplit); err == nil {
+		s.freezeTopLeft = fp.TopLeftCell
+		s.freezeTopLeftReset = fp.TopLeftCell == ""
+	}
 }
 
 // GetFormula returns the formula for a cell, or "" if none.
@@ -560,6 +649,29 @@ func (s *Sheet) refreshExtents() {
 	s.extentsValid = true
 }
 
+// rangeClampBounds returns the used-range bounds that clampMaterializedRange
+// needs for req. The results give the same clamp as MaxRow and MaxCol, but
+// they do not scan the sheet when the scan cannot change the clamp. MaxRow
+// visits each row and MaxCol visits each cell; a scan for each range read
+// made a recalculation quadratic in the size of the sheet.
+//
+//   - Rows: the clamp is min(req.toRow, MaxRow). When the sheet has a row at
+//     req.toRow, MaxRow is req.toRow or more and the clamp is req.toRow, so
+//     req.toRow stands in for MaxRow. Else the exact MaxRow is returned.
+//   - Columns: the clamp reads MaxCol only for a full-row range. For all
+//     other ranges maxCol is 0 and not read.
+func (s *Sheet) rangeClampBounds(req rangeMaterializationRequest) (maxRow, maxCol int) {
+	if _, ok := s.rows[req.toRow]; ok {
+		maxRow = req.toRow
+	} else {
+		maxRow = s.MaxRow()
+	}
+	if req.fromCol == 1 && req.toCol >= MaxColumns {
+		maxCol = s.MaxCol()
+	}
+	return maxRow, maxCol
+}
+
 // PrintTo writes a human-readable table of all cell values to w.
 func (s *Sheet) PrintTo(w io.Writer) {
 	maxCol := s.MaxCol()
@@ -618,7 +730,13 @@ func (s *Sheet) PrintTo(w io.Writer) {
 // styleMap maps style keys to indices in the WorkbookData.Styles slice.
 // styles collects all unique StyleData values; both are mutated in place.
 func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) ooxml.SheetData {
-	sd := ooxml.SheetData{Name: s.name}
+	sd := ooxml.SheetData{
+		Name:          s.name,
+		RootAttrs:     cloneRawAttrs(s.rootAttrs),
+		ExtraElements: cloneRawElements(s.extraElements),
+		ExtraRels:     cloneOpaqueRels(s.extraRels),
+		Freeze:        &ooxml.FreezePane{Rows: s.frozenRows, Cols: s.frozenCols},
+	}
 	if !s.visible {
 		sd.State = "hidden"
 	}
@@ -784,20 +902,11 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 			}
 		}
 	}
-	if s.freezePane != nil {
-		activePane := "bottomLeft"
-		if s.freezePane.XSplit > 0 && s.freezePane.YSplit > 0 {
-			activePane = "bottomRight"
-		} else if s.freezePane.XSplit > 0 {
-			activePane = "topRight"
-		}
-		sd.FreezePane = &ooxml.FreezePaneData{
-			XSplit:      s.freezePane.XSplit,
-			YSplit:      s.freezePane.YSplit,
-			TopLeftCell: s.freezePane.TopLeftCell,
-			ActivePane:  activePane,
-			State:       "frozen",
-		}
+	if s.freezeTopLeft != "" {
+		sd.FreezePane = &ooxml.FreezePaneData{TopLeftCell: s.freezeTopLeft}
+	} else if s.freezeTopLeftReset && (s.frozenRows != 0 || s.frozenCols != 0) {
+		ref, _ := CoordinatesToCellName(s.frozenCols+1, s.frozenRows+1)
+		sd.FreezePane = &ooxml.FreezePaneData{TopLeftCell: ref}
 	}
 	return sd
 }
@@ -915,54 +1024,14 @@ func (s *Sheet) truncateMergedRows(start int) {
 	s.merges = kept
 }
 
-func (s *Sheet) adjustMergedRows(deletedRow int) {
-	if len(s.merges) == 0 {
-		return
-	}
-
-	adjusted := s.merges[:0]
-	for _, mr := range s.merges {
-		col1, row1, col2, row2, err := RangeToCoordinates(mr.Start + ":" + mr.End)
-		if err != nil {
-			continue
-		}
-
-		switch {
-		case deletedRow < row1:
-			row1--
-			row2--
-		case deletedRow > row2:
-			// unchanged
-		case row1 == row2:
-			continue
-		default:
-			row2--
-			if deletedRow < row1 {
-				row1--
-			}
-		}
-
-		startRef, err := CoordinatesToCellName(col1, row1)
-		if err != nil {
-			continue
-		}
-		endRef, err := CoordinatesToCellName(col2, row2)
-		if err != nil {
-			continue
-		}
-		if startRef == endRef {
-			continue
-		}
-		adjusted = append(adjusted, MergeRange{Start: startRef, End: endRef})
-	}
-	s.merges = adjusted
-}
-
 // resolveCell evaluates the cell's formula if it is dirty or stale.
 // dirty is the primary signal from the dep graph; cachedGen is a safety net
 // for formulas not yet registered in the dep graph.
 func (s *Sheet) resolveCell(c *Cell, col, row int) {
-	if c.formula != "" && (c.dirty || c.cachedGen < s.file.calcGen) {
+	if c.needsEval(s.file.calcGen) {
+		if s.file.deferEval(s, c, col, row, false) {
+			return
+		}
 		c.value = s.evaluateFormula(c, col, row)
 		c.cachedGen = s.file.calcGen
 		c.dirty = false
@@ -1100,17 +1169,9 @@ func (s *Sheet) evaluateFormula(c *Cell, col, row int) Value {
 	f.evaluating[key] = true
 	defer delete(f.evaluating, key)
 
-	outcome, err := s.evalCellOutcome(c, col, row)
+	outcome, err := s.evalCellOutcomeBounded(c, col, row)
 	if err != nil {
-		// Classify the failure (parse/compile → #NAME?; expansion overflow
-		// or runtime engine failure → #VALUE!) instead of collapsing every
-		// error to #NAME?. The underlying message stays reachable via
-		// errors.Is / errors.As on an *formula.EvalError.
-		code := formula.ErrorValueFromErr(err).String()
-		if c.value.Type == TypeString {
-			return Value{Type: TypeString, String: code}
-		}
-		return Value{Type: TypeError, String: code}
+		return evalErrorValue(c, err)
 	}
 	s.applyCellOutcome(c, col, row, outcome)
 	return c.value
@@ -1124,6 +1185,9 @@ func (s *Sheet) evaluateFormulaRaw(c *Cell, col, row int) formula.Value {
 	if !c.dirty && c.rawCachedGen == f.calcGen {
 		return c.rawValue
 	}
+	if f.deferEval(s, c, col, row, true) {
+		return c.rawValue
+	}
 	if f.evaluating == nil {
 		f.evaluating = make(map[cellKey]bool)
 	}
@@ -1134,7 +1198,7 @@ func (s *Sheet) evaluateFormulaRaw(c *Cell, col, row int) formula.Value {
 	f.evaluating[key] = true
 	defer delete(f.evaluating, key)
 
-	outcome, err := s.evalCellOutcome(c, col, row)
+	outcome, err := s.evalCellOutcomeBounded(c, col, row)
 	if err != nil {
 		return formula.ErrorVal(formula.ErrValVALUE)
 	}
@@ -1180,6 +1244,7 @@ func (fr *fileResolver) resolveSheet(name string) *Sheet {
 }
 
 func (fr *fileResolver) GetCellValue(addr formula.CellAddr) formula.Value {
+	fr.file.beginResolverRead()
 	s := fr.resolveSheet(addr.Sheet)
 	if s == nil {
 		return formula.ErrorVal(formula.ErrValREF)
@@ -1223,6 +1288,7 @@ func newFormulaValueMatrix(nRows, nCols int) [][]formula.Value {
 }
 
 func (fr *fileResolver) GetRangeValues(addr formula.RangeAddr) [][]formula.Value {
+	fr.file.beginResolverRead()
 	s := fr.resolveSheet(addr.Sheet)
 	if s == nil {
 		res := materializeRange(rangeMaterializationRequest{
@@ -1242,8 +1308,7 @@ func (fr *fileResolver) GetRangeValues(addr formula.RangeAddr) [][]formula.Value
 		toCol:   addr.ToCol,
 		toRow:   addr.ToRow,
 	}
-	maxRow := s.MaxRow()
-	maxCol := s.MaxCol()
+	maxRow, maxCol := s.rangeClampBounds(req)
 	grid := sheetRangeGrid{
 		sheet:  s,
 		maxRow: maxRow,
@@ -1263,6 +1328,7 @@ func (fr *fileResolver) GetRangeValues(addr formula.RangeAddr) [][]formula.Value
 }
 
 func (fr *fileResolver) ResolveDefinedNameValue(name, scopeSheet string) (formula.Value, bool) {
+	fr.file.beginResolverRead()
 	sheetIdx := -1
 	if scopeSheet != "" {
 		sheetIdx = fr.file.SheetIndex(scopeSheet)
@@ -1393,6 +1459,7 @@ func (fr *fileResolver) IsRowFilteredByAutoFilter(sheet string, row int) bool {
 // returns the complete ValueArray. If the cell has no formula, it returns the
 // cell's scalar value.
 func (fr *fileResolver) EvalCellFormula(sheet string, col, row int) formula.Value {
+	fr.file.beginResolverRead()
 	s := fr.resolveSheet(sheet)
 	if s == nil {
 		return formula.ErrorVal(formula.ErrValREF)
@@ -1522,7 +1589,9 @@ func cellToData(ref string, v Value, f string, isArrayFormula bool, formulaRef s
 	// Future-function OOXML uses two layers of prefixes. We first add the
 	// function prefix (_xlfn./_xlfn._xlws.), then decorate LET/LAMBDA parameter
 	// identifiers so LET(x,5,x+1) becomes _xlfn.LET(_xlpm.x,5,_xlpm.x+1).
-	cd.Formula = formula.AddXlpmPrefixes(formula.AddXlfnPrefixes(f))
+	// The spill operator has no form in the file: A1# is written as
+	// _xlfn.ANCHORARRAY(A1).
+	cd.Formula = formula.AddXlpmPrefixes(formula.AddXlfnPrefixes(formula.ExpandSpillOperator(f)))
 	return cd
 }
 
