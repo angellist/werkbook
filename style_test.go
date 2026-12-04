@@ -122,7 +122,7 @@ func TestExplicitSpillFollowerStyleSurvivesShrink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(s.SetColumnStyle("B", style))
+	must(s.SetColumnStyle("B", &Style{NumFmt: "0.000"}))
 	must(s.SetValue("A1", 2))
 	must(s.SetFormula("B1", "SEQUENCE(A1)"))
 	must(s.SetStyle("B2", style))

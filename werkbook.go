@@ -465,7 +465,7 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 					// Don't turn a cached follower's column default into a
 					// physical style that would outlive a shrinking spill.
 					columnStyle := s.colStyles[col]
-					if !cd.InheritedSpillStyle || columnStyle == nil || styleKey(styleToStyleData(style)) != styleKey(styleToStyleData(columnStyle)) {
+					if !cd.IsSpillFollower || columnStyle == nil || styleKey(styleToStyleData(style)) != styleKey(styleToStyleData(columnStyle)) {
 						c.style = style
 					}
 				}
