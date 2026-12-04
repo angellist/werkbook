@@ -23,7 +23,8 @@ type spillAnchorState struct {
 
 	// Imported or last-known OOXML formula ref. The raw array value remains
 	// formula-cache state on Cell; the overlay owns bounds and writer fallback.
-	formulaRef string
+	formulaRef         string
+	hasCachedFollowers bool
 }
 
 type pendingSpillAnchor struct {
@@ -265,12 +266,49 @@ func (s *Sheet) setSpillFormulaRef(col, row int, formulaRef string) {
 	state.formulaRef = formulaRef
 }
 
+func (s *Sheet) cachedSpillBounds(col, row int) (toCol, toRow int, ok bool) {
+	state, ok := s.spillState(col, row)
+	if !ok || !state.hasCachedFollowers {
+		return 0, 0, false
+	}
+	fromCol, fromRow, toCol, toRow, err := RangeToCoordinates(state.formulaRef)
+	return toCol, toRow, err == nil && fromCol == col && fromRow == row
+}
+
+func (s *Sheet) replaceCachedSpillFollowers(col, row int, plan *SpillPlan) {
+	if plan == nil {
+		return
+	}
+	toCol, toRow, ok := s.cachedSpillBounds(col, row)
+	if !ok {
+		return
+	}
+	for rn := row; rn <= toRow; rn++ {
+		if r := s.rows[rn]; r != nil {
+			for cn, c := range r.cells {
+				if cn >= col && cn <= toCol && c.cachedSpillFollower {
+					c.value = Value{}
+					c.cachedSpillFollower = false
+				}
+			}
+		}
+	}
+	state, _ := s.spillState(col, row)
+	state.hasCachedFollowers = false
+	state.formulaRef = ""
+}
+
 func (s *Sheet) refreshSpillState(c *Cell, col, row int) {
 	if !isDynamicArrayAnchor(c) {
 		s.clearSpillState(col, row)
 		return
 	}
 	if s.file.isEvaluatingCell(s.name, col, row) {
+		return
+	}
+	if state, ok := s.spillState(col, row); ok && state.hasCachedFollowers &&
+		!c.dirty && c.cachedGen == s.file.calcGen && c.rawCachedGen != s.file.calcGen {
+		s.markSpillAnchorResolved(col, row)
 		return
 	}
 	s.resolveCell(c, col, row)

@@ -12,7 +12,10 @@ import (
 func TestCloneSheetFromDoesNotBlockSpillWithCachedFollowers(t *testing.T) {
 	f := New()
 	s := f.Sheet("Sheet1")
-	if err := s.SetFormula("A1", "SEQUENCE(2)"); err != nil {
+	if err := s.SetValue("B1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("A1", "SEQUENCE(2,1,B1)"); err != nil {
 		t.Fatal(err)
 	}
 	f.Recalculate()
@@ -27,6 +30,9 @@ func TestCloneSheetFromDoesNotBlockSpillWithCachedFollowers(t *testing.T) {
 	dst := New()
 	s, err = dst.CloneSheetFrom(cached.Sheet("Sheet1"), "Clone")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetValue("B1", 5); err != nil {
 		t.Fatal(err)
 	}
 	buf.Reset()
@@ -44,9 +50,62 @@ func TestCloneSheetFromDoesNotBlockSpillWithCachedFollowers(t *testing.T) {
 	if cell := sheet.Rows[0].Cells[0]; cell.Ref != "A1" || cell.FormulaRef != "A1:A2" {
 		t.Fatalf("cloned spill lost its range on save: %+v", sheet.Rows)
 	}
+	if len(sheet.Rows) != 2 || len(sheet.Rows[1].Cells) != 1 {
+		t.Fatalf("cloned spill lost its follower on save: %+v", sheet.Rows)
+	}
+	if cell := sheet.Rows[1].Cells[0]; cell.Ref != "A2" || !cell.IsSpillFollower || cell.Value != "6" {
+		t.Fatalf("cloned spill saved stale follower: %+v", cell)
+	}
 	got, err := s.GetValue("A2")
-	if err != nil || got.Type != TypeNumber || got.Number != 2 {
-		t.Fatalf("cloned follower A2 = %+v, %v; want 2", got, err)
+	if err != nil || got.Type != TypeNumber || got.Number != 6 {
+		t.Fatalf("cloned follower A2 = %+v, %v; want 6", got, err)
+	}
+}
+
+func TestCloneSheetFromPreservesCachedFollowersWhenFormulaCannotRun(t *testing.T) {
+	f := New()
+	inputs, err := f.NewSheet("Inputs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inputs.SetValue("A1", 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sheet("Sheet1").SetFormula("A1", "SEQUENCE(2,1,Inputs!A1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := OpenReader(bytes.NewReader(buf.Bytes()), WithSpillCache())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := New()
+	cloned, err := dst.CloneSheetFrom(cached.Sheet("Sheet1"), "Clone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if _, err := dst.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	got, err := cloned.GetValue("A2")
+	if err != nil || got.Type != TypeNumber || got.Number != 21 {
+		t.Fatalf("unresolved clone lost cached A2: %+v, %v", got, err)
+	}
+	written, err := ooxml.ReadWorkbook(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := written.Sheets[1].Rows
+	if len(rows) != 2 || len(rows[1].Cells) != 1 {
+		t.Fatalf("saved clone lost its cached follower: %+v", rows)
+	}
+	if cell := rows[1].Cells[0]; cell.Ref != "A2" || !cell.IsSpillFollower || cell.Value != "21" {
+		t.Fatalf("saved clone lost cached A2: %+v", cell)
 	}
 }
 

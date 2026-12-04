@@ -325,8 +325,6 @@ func WithoutFormulas() OpenOption {
 // WithSpillCache preserves OOXML-cached spill shadow values instead of
 // clearing them during import. This is useful for tools like the check
 // command that need to compare cached values against recomputed results.
-// The resulting File is NOT suitable for normal recalculation because the
-// stale shadow values will block live spill results.
 func WithSpillCache() OpenOption {
 	return func(c *openConfig) { c.keepSpillCache = true }
 }
@@ -450,6 +448,10 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 				c.cachedSpillFollower = cd.IsSpillFollower && cfg.keepSpillCache
 				if c.dynamicArraySpill {
 					s.setSpillFormulaRef(col, row, cd.FormulaRef)
+					if cfg.keepSpillCache && cd.FormulaRef != "" {
+						state, _ := s.spillState(col, row)
+						state.hasCachedFollowers = true
+					}
 				}
 				// Trust the file's cached value for formula cells that have one.
 				// Exception: dynamic array formulas without a cached spill range

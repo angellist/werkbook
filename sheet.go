@@ -410,7 +410,7 @@ func (s *Sheet) valueAt(col, row int) (Value, bool) {
 	if r, ok := s.rows[row]; ok {
 		if c, ok := r.cells[col]; ok {
 			s.resolveCell(c, col, row)
-			if !cellOccupiesSpillSlot(c) {
+			if c.cachedSpillFollower || !cellOccupiesSpillSlot(c) {
 				if v, ok := s.spillValueAt(col, row); ok {
 					return v, true
 				}
@@ -453,6 +453,7 @@ func (s *Sheet) spillFormulaValueAt(col, row int) (formula.Value, bool) {
 // (excluding the anchor at anchorCol,anchorRow) is occupied by a non-empty
 // value or formula. Returns true if at least one cell would block the spill.
 func (s *Sheet) hasSpillConflict(anchorCol, anchorRow int, arr [][]formula.Value) bool {
+	cachedToCol, cachedToRow, hasCachedFollowers := s.cachedSpillBounds(anchorCol, anchorRow)
 	for rowOff, arrRow := range arr {
 		for colOff := range arrRow {
 			if rowOff == 0 && colOff == 0 {
@@ -464,6 +465,9 @@ func (s *Sheet) hasSpillConflict(anchorCol, anchorRow int, arr [][]formula.Value
 			}
 			c, ok := r.cells[anchorCol+colOff]
 			if !ok {
+				continue
+			}
+			if hasCachedFollowers && c.cachedSpillFollower && anchorCol+colOff <= cachedToCol && anchorRow+rowOff <= cachedToRow {
 				continue
 			}
 			if cellOccupiesSpillSlot(c) {
@@ -658,6 +662,15 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 	// emitted as physical "shadow" cells alongside the regular cell stream
 	// so that consumers which cannot evaluate dynamic-array functions
 	// (notably Apple Numbers) can still display each spilled row.
+	for anchor, state := range s.spill.anchors {
+		if state.hasCachedFollowers {
+			if row := s.rows[anchor.row]; row != nil {
+				if cell := row.cells[anchor.col]; isDynamicArrayAnchor(cell) {
+					s.resolveCell(cell, anchor.col, anchor.row)
+				}
+			}
+		}
+	}
 	shadowsByRow := s.collectSpillShadowsByRow()
 
 	// Build the union of row numbers from physical rows and shadow-only rows.
@@ -1080,6 +1093,7 @@ func (s *Sheet) applyCellOutcome(c *Cell, col, row int, outcome CellEvalOutcome)
 	c.cachedGen = s.file.calcGen
 	c.dirty = false
 	if c.dynamicArraySpill && !c.isArrayFormula {
+		s.replaceCachedSpillFollowers(col, row, outcome.Spill)
 		s.publishSpillState(col, row, outcome.Spill)
 	} else {
 		s.clearSpillState(col, row)
@@ -1201,7 +1215,7 @@ func (fr *fileResolver) GetCellValue(addr formula.CellAddr) formula.Value {
 	}
 
 	s.resolveCell(c, addr.Col, addr.Row)
-	if !cellOccupiesSpillSlot(c) {
+	if c.cachedSpillFollower || !cellOccupiesSpillSlot(c) {
 		if v, ok := s.spillFormulaValueAt(addr.Col, addr.Row); ok {
 			return v
 		}
