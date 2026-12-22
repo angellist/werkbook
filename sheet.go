@@ -289,7 +289,8 @@ func (s *Sheet) ColumnWidths() map[int]float64 {
 	return out
 }
 
-// GetColumnWidth returns the width of a column by name, or 0 if not set.
+// GetColumnWidth returns the width of a column by name, or 0 if not set. A
+// hidden column also has width 0; use ColumnWidths to tell them apart.
 func (s *Sheet) GetColumnWidth(col string) (float64, error) {
 	num, err := ColumnNameToNumber(col)
 	if err != nil {

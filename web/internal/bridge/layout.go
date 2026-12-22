@@ -43,8 +43,9 @@ func pxToColWidth(px int) float64 {
 func rowHeightToPx(h float64) int  { return int(math.Round(h * pointsToPx)) }
 func pxToRowHeight(px int) float64 { return float64(px) / pointsToPx }
 
-// sizeChange holds the old and the new size of columns or rows. A size of 0
-// is "no custom size".
+// sizeChange holds the old and the new size of columns or rows. For columns
+// -1 is "no custom size" and 0 is a hidden column; for rows 0 is "no custom
+// size".
 type sizeChange struct {
 	sheet         string
 	cols          bool
