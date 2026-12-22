@@ -93,7 +93,8 @@ func (s *Session) SetColWidth(sheet string, col1, col2, px int) (LayoutResult, e
 	if col1 < 1 || col2 > werkbook.MaxColumns {
 		return LayoutResult{}, fmt.Errorf("column range %d..%d is out of range [1, %d]", col1, col2, werkbook.MaxColumns)
 	}
-	width := 0.0
+	// A negative width is "no custom width"; zero would hide the column.
+	width := -1.0
 	if px > 0 {
 		width = pxToColWidth(max(minColWidthPx, min(px, maxColWidthPx)))
 	}
@@ -101,8 +102,12 @@ func (s *Session) SetColWidth(sheet string, col1, col2, px int) (LayoutResult, e
 	widths := sh.ColumnWidths()
 	change := &sizeChange{sheet: sheet, cols: true, before: map[int]float64{}, after: map[int]float64{}}
 	for col := col1; col <= col2; col++ {
-		if widths[col] != width {
-			change.before[col] = widths[col]
+		before, ok := widths[col]
+		if !ok {
+			before = -1
+		}
+		if before != width {
+			change.before[col] = before
 			change.after[col] = width
 		}
 	}

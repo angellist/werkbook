@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSetColumnWidthZeroRemovesTheWidth(t *testing.T) {
+func TestSetColumnWidthNegativeRemovesTheWidth(t *testing.T) {
 	f := New()
 	s := f.Sheet("Sheet1")
 	for _, err := range []error{
@@ -29,17 +29,17 @@ func TestSetColumnWidthZeroRemovesTheWidth(t *testing.T) {
 		t.Errorf("a change of the returned map changed the sheet: width = %v", w)
 	}
 
-	// Zero and negative widths remove the entry.
+	// Negative widths remove the entry; zero keeps a hidden zero-width column.
 	for _, step := range []struct {
 		col   string
 		width float64
-	}{{"B", 0}, {"XFD", -1}, {"Z", 0}} {
+	}{{"B", -1}, {"XFD", -1}, {"Z", 0}} {
 		if err := s.SetColumnWidth(step.col, step.width); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := s.ColumnWidths(); !reflect.DeepEqual(got, map[int]float64{4: 12.5}) {
-		t.Errorf("ColumnWidths after removal = %v, want only column D", got)
+	if got := s.ColumnWidths(); !reflect.DeepEqual(got, map[int]float64{4: 12.5, 26: 0}) {
+		t.Errorf("ColumnWidths after removal = %v, want columns D and Z", got)
 	}
 	if w, _ := s.GetColumnWidth("B"); w != 0 {
 		t.Errorf("GetColumnWidth of a removed width = %v, want 0", w)
@@ -48,7 +48,7 @@ func TestSetColumnWidthZeroRemovesTheWidth(t *testing.T) {
 		t.Errorf("SetColumnWidth with a bad column gave no error")
 	}
 
-	// Save and open: no <col> for the removed columns.
+	// Save and open: no <col> for the removed columns, a zero-width one for Z.
 	var buf bytes.Buffer
 	if _, err := f.WriteTo(&buf); err != nil {
 		t.Fatal(err)
@@ -57,8 +57,8 @@ func TestSetColumnWidthZeroRemovesTheWidth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f2.Sheet("Sheet1").ColumnWidths(); !reflect.DeepEqual(got, map[int]float64{4: 12.5}) {
-		t.Errorf("ColumnWidths after save and open = %v, want only column D", got)
+	if got := f2.Sheet("Sheet1").ColumnWidths(); !reflect.DeepEqual(got, map[int]float64{4: 12.5, 26: 0}) {
+		t.Errorf("ColumnWidths after save and open = %v, want columns D and Z", got)
 	}
 
 	// A sheet with no widths gives an empty map that is not nil.
