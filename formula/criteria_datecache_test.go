@@ -3,7 +3,7 @@ package formula
 import "testing"
 
 func TestCriteriaDateSerialMatchesParse(t *testing.T) {
-	for _, text := range []string{"2024-01-01", "1/2/2006", "Jan 2, 2006", "4000 - Revenue", "carry_recipient", "", "Jan 2"} {
+	for _, text := range []string{"2024-01-01", "1/2/2006", "Jan 2, 2006", "4000 - Revenue", "carry_recipient", "", "Jan 2", "Wire for invoice 12345 from the long memo text that is past the cache length cap"} {
 		wantSerial, _, wantOK := parseDateTimeString(text)
 		for range 2 {
 			gotSerial, gotOK := criteriaDateSerial(text)

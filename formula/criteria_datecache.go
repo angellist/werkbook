@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// criteriaDateMaxLen is longer than any text parseDateTimeString accepts;
+// longer text is parsed without being cached so the memo stays small.
+const criteriaDateMaxLen = 64
+
 // criteriaDateCacheLimit bounds the memo of date-text coercions used by
 // criteria matching. The memo is cleared when it fills up.
 const criteriaDateCacheLimit = 8192
@@ -33,6 +37,10 @@ func criteriaDateSerial(text string) (float64, bool) {
 	if !hasASCIIDigit(text) {
 		// Every layout parseDateTimeString accepts contains a digit.
 		return 0, false
+	}
+	if len(text) > criteriaDateMaxLen {
+		serial, _, ok := parseDateTimeString(text)
+		return serial, ok
 	}
 	key := criteriaDateKey{year: time.Now().Year(), text: text}
 	criteriaDateCache.RLock()
