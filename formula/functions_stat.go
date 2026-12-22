@@ -641,7 +641,7 @@ func MatchesCriteria(v Value, criteria Value) bool {
 			// Excel coerces date-like text to its serial when matching a
 			// numeric (date) criterion: DATE(2024,1,1) matches the text
 			// cell "2024-01-01" as well as the numeric serial 45292.
-			if serial, _, ok := parseDateTimeString(v.Str); ok {
+			if serial, ok := criteriaDateSerial(v.Str); ok {
 				return serial == criteria.Num
 			}
 		}
