@@ -327,11 +327,10 @@ func writeWorkbookXML(zw *zip.Writer, data *WorkbookData, sheetRelIDs []string) 
 	if workbookNeedsFutureFunctionsMetadata(data) && calcProps.ID == 0 {
 		calcProps.ID = defaultFutureFunctionsCalcID
 	}
-	requiredAttrs := map[string]string{
-		"xmlns":   spreadsheetNamespace(data.RootAttrs),
-		"xmlns:r": relationshipsNamespace(data.RootAttrs),
-	}
-	rootAttrs := mergedRootAttrs(data.RootAttrs, requiredAttrs)
+	rootAttrs := mergedRootAttrs(data.RootAttrs,
+		RawAttr{Name: "xmlns", Value: spreadsheetNamespace(data.RootAttrs)},
+		RawAttr{Name: "xmlns:r", Value: relationshipsNamespace(data.RootAttrs)},
+	)
 
 	var fragments []xmlFragment
 	workbookPrFrag, err := workbookPrFragment(data.ExtraElements, data.Date1904)
@@ -614,14 +613,11 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 	}
 
 	var fragments []xmlFragment
-	rootAttrs := mergedRootAttrs(sd.RootAttrs, map[string]string{
-		"xmlns": spreadsheetNamespace(sd.RootAttrs),
-	})
-	if len(tables) > 0 || len(sd.ExtraRels) > 0 || drawingRel != nil || rawAttrValue(rootAttrs, "xmlns:r") != "" {
-		rootAttrs = mergedRootAttrs(rootAttrs, map[string]string{
-			"xmlns:r": relationshipsNamespace(sd.RootAttrs),
-		})
+	requiredAttrs := []RawAttr{{Name: "xmlns", Value: spreadsheetNamespace(sd.RootAttrs)}}
+	if len(tables) > 0 || len(sd.ExtraRels) > 0 || drawingRel != nil || rawAttrValue(sd.RootAttrs, "xmlns:r") != "" {
+		requiredAttrs = append(requiredAttrs, RawAttr{Name: "xmlns:r", Value: relationshipsNamespace(sd.RootAttrs)})
 	}
+	rootAttrs := mergedRootAttrs(sd.RootAttrs, requiredAttrs...)
 
 	if cols != nil {
 		frag, err := encodeNamedXMLFragment("cols", cols)
@@ -721,9 +717,7 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 // writeStyles writes xl/styles.xml from the rebuilt style sheet, interleaved
 // with the preserved styleSheet elements that the style model does not parse.
 func writeStyles(zw *zip.Writer, data *WorkbookData, ss xlsxStyleSheet) error {
-	rootAttrs := mergedRootAttrs(data.StyleRootAttrs, map[string]string{
-		"xmlns": spreadsheetNamespace(data.StyleRootAttrs),
-	})
+	rootAttrs := mergedRootAttrs(data.StyleRootAttrs, RawAttr{Name: "xmlns", Value: spreadsheetNamespace(data.StyleRootAttrs)})
 
 	known := []struct {
 		name string

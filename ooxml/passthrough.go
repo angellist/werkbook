@@ -242,20 +242,20 @@ func rawAttrsToXML(attrs []RawAttr) []xml.Attr {
 	return out
 }
 
-func mergedRootAttrs(stored []RawAttr, required map[string]string) []RawAttr {
+func mergedRootAttrs(stored []RawAttr, required ...RawAttr) []RawAttr {
 	attrs := append([]RawAttr(nil), stored...)
 	index := make(map[string]int, len(attrs))
 	for i, attr := range attrs {
 		index[attr.Name] = i
 	}
-	for name, value := range required {
-		if i, ok := index[name]; ok {
+	for _, attr := range required {
+		if i, ok := index[attr.Name]; ok {
 			if attrs[i].Value == "" {
-				attrs[i].Value = value
+				attrs[i].Value = attr.Value
 			}
 			continue
 		}
-		attrs = append(attrs, RawAttr{Name: name, Value: value})
+		attrs = append(attrs, attr)
 	}
 	return attrs
 }

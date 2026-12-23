@@ -67,6 +67,31 @@ func partNames(parts map[string][]byte) []string {
 	return names
 }
 
+func TestWrite_RootAttributesDeterministic(t *testing.T) {
+	data := &WorkbookData{
+		Sheets: []SheetData{{
+			Name: "Sheet1",
+			ExtraRels: []OpaqueRel{{
+				ID:         "rId1",
+				Type:       NSOfficeDocument + "/hyperlink",
+				Target:     "https://example.com",
+				TargetMode: "External",
+			}},
+		}},
+		StyleRootAttrs: []RawAttr{{Name: "xmlns:custom", Value: "urn:custom"}, {Name: "xmlns"}},
+	}
+	first := writeParts(t, data)
+	for i := 1; i < 64; i++ {
+		parts := writeParts(t, data)
+		for _, name := range []string{"xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/styles.xml"} {
+			want, got := requirePart(t, first, name), requirePart(t, parts, name)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("write %d changed %s:\n got: %s\nwant: %s", i+1, name, got, want)
+			}
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Shared string table deduplication
 // ---------------------------------------------------------------------------
