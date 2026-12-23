@@ -641,7 +641,7 @@ func MatchesCriteria(v Value, criteria Value) bool {
 			// Excel coerces date-like text to its serial when matching a
 			// numeric (date) criterion: DATE(2024,1,1) matches the text
 			// cell "2024-01-01" as well as the numeric serial 45292.
-			if serial, _, ok := parseDateTimeString(v.Str); ok {
+			if serial, ok := criteriaDateSerial(v.Str); ok {
 				return serial == criteria.Num
 			}
 		}
@@ -662,12 +662,12 @@ func MatchesCriteria(v Value, criteria Value) bool {
 	// Date-text criterion: if the criterion parses as a date, allow
 	// cross-type matching so "2024-01-01" matches the numeric serial
 	// 45292 and vice versa.
-	if serial, _, ok := parseDateTimeString(critStr); ok {
+	if serial, ok := criteriaDateSerial(critStr); ok {
 		if v.Type == ValueNumber && serial == v.Num {
 			return true
 		}
 		if v.Type == ValueString {
-			if vSerial, _, ok := parseDateTimeString(v.Str); ok && serial == vSerial {
+			if vSerial, ok := criteriaDateSerial(v.Str); ok && serial == vSerial {
 				return true
 			}
 		}
@@ -740,12 +740,12 @@ func matchOperator(v Value, op, operand string) bool {
 	// Date-text operand: coerce to serial and compare numerically against
 	// date cells (which are stored as numeric serials). Excel accepts
 	// ">=2026-01-01", ">=1/1/2026", ">=2026/01/01", etc. as date criteria.
-	if serial, _, ok := parseDateTimeString(operand); ok {
+	if serial, ok := criteriaDateSerial(operand); ok {
 		if v.Type == ValueNumber {
 			return evalOp(op, cmpFloat(v.Num, serial))
 		}
 		if op == "=" && v.Type == ValueString {
-			if vSerial, _, ok2 := parseDateTimeString(v.Str); ok2 {
+			if vSerial, ok2 := criteriaDateSerial(v.Str); ok2 {
 				return cmpFloat(vSerial, serial) == 0
 			}
 		}
