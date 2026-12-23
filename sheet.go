@@ -262,15 +262,16 @@ func (s *Sheet) SetColumnStyle(col string, style *Style) error {
 }
 
 // SetColumnWidth sets the width of a column by name (e.g. "A"). A width of
-// zero or less removes the custom width, so the column has the default width
-// and no <col> element is written for it.
+// zero is kept and written as a zero-width <col>, which Excel shows as a
+// hidden column. A negative width removes the custom width, so the column
+// has the default width and no <col> element is written for it.
 func (s *Sheet) SetColumnWidth(col string, width float64) error {
 	num, err := ColumnNameToNumber(col)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidCellRef, err)
 	}
 	s.file.changes++
-	if width <= 0 {
+	if width < 0 {
 		delete(s.colWidths, num)
 		return nil
 	}
@@ -283,14 +284,13 @@ func (s *Sheet) SetColumnWidth(col string, width float64) error {
 func (s *Sheet) ColumnWidths() map[int]float64 {
 	out := make(map[int]float64, len(s.colWidths))
 	for col, w := range s.colWidths {
-		if w > 0 {
-			out[col] = w
-		}
+		out[col] = w
 	}
 	return out
 }
 
-// GetColumnWidth returns the width of a column by name, or 0 if not set.
+// GetColumnWidth returns the width of a column by name, or 0 if not set. A
+// hidden column also has width 0; use ColumnWidths to tell them apart.
 func (s *Sheet) GetColumnWidth(col string) (float64, error) {
 	num, err := ColumnNameToNumber(col)
 	if err != nil {

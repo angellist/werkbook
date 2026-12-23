@@ -475,3 +475,22 @@ func TestSizesFromAFileStay(t *testing.T) {
 		t.Errorf("widths after undo = %v, want A and C only", w)
 	}
 }
+
+func TestSheetMetaReportsZeroWidthColumnsAsHidden(t *testing.T) {
+	s := NewSession()
+	mustSet(t, s, sheet1, "A1", "x")
+	if err := s.file.Sheet(sheet1).SetColumnWidth("B", 0); err != nil {
+		t.Fatal(err)
+	}
+	meta := mustMeta(t, s, sheet1)
+	if px, ok := meta.ColWidths[2]; !ok || px != 0 {
+		t.Errorf("ColWidths[2] = %d (present %v), want 0 for a hidden column", px, ok)
+	}
+
+	if _, err := s.SetColWidth(sheet1, 2, 2, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mustMeta(t, s, sheet1).ColWidths[2]; ok {
+		t.Errorf("a reset left column B with a custom width")
+	}
+}

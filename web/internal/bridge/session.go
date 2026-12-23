@@ -173,6 +173,10 @@ func (s *Session) SheetMeta(sheet string) (SheetMeta, error) {
 	}
 	meta.Freeze.Rows, meta.Freeze.Cols = sh.FreezePanes()
 	for col, w := range sh.ColumnWidths() {
+		if w == 0 {
+			meta.ColWidths[col] = 0 // hidden column
+			continue
+		}
 		meta.ColWidths[col] = colWidthToPx(w)
 	}
 	for row := range sh.Rows() {
