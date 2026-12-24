@@ -468,8 +468,7 @@ func (s *Sheet) SpillBounds(col, row int) (toCol, toRow int, ok bool) {
 	if spillStateHasPublishedSpill(state, col, row, s.file.calcGen) {
 		return state.publishedToCol, state.publishedToRow, true
 	}
-	// Fall back to imported OOXML formula ref (pre-recalculation).
-	if state.formulaRef == "" {
+	if state.evaluated || state.formulaRef == "" {
 		return 0, 0, false
 	}
 	_, _, toCol, toRow, err := RangeToCoordinates(state.formulaRef)

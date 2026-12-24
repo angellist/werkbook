@@ -20,6 +20,7 @@ type spillAnchorState struct {
 	publishedToCol, publishedToRow int
 	blocked                        bool
 	gen                            uint64
+	evaluated                      bool
 
 	// Imported or last-known OOXML formula ref. The raw array value remains
 	// formula-cache state on Cell; the overlay owns bounds and writer fallback.
@@ -347,6 +348,7 @@ func (s *Sheet) forPendingSpillAnchorsThrough(maxCol, maxRow int, fn func(pendin
 
 func (s *Sheet) publishSpillState(col, row int, plan *SpillPlan) {
 	state := s.ensureSpillState(col, row)
+	state.evaluated = true
 	attemptedToCol, attemptedToRow := col, row
 	publishedToCol, publishedToRow := col, row
 	blocked := false

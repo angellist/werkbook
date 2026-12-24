@@ -1,6 +1,7 @@
 package werkbook
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/jpoz/werkbook/formula"
@@ -695,6 +696,37 @@ func TestSpillBoundsTrackRecalculation(t *testing.T) {
 	f.Recalculate()
 	if _, _, ok := spill.SpillBounds(2, 2); ok {
 		t.Fatalf("SpillBounds after shrink-to-anchor reported a spill, want none")
+	}
+}
+
+func TestSpillBoundsAfterReopenAndShrink(t *testing.T) {
+	f := New(FirstSheet("Data"))
+	s := f.Sheet("Data")
+	if err := s.SetValue("A1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("B2", "SEQUENCE(A1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); !ok || col != 2 || row != 3 {
+		t.Fatalf("imported bounds = (%d,%d,%v), want (2,3,true)", col, row, ok)
+	}
+	if err := s.SetValue("A1", 1); err != nil {
+		t.Fatal(err)
+	}
+	reopened.Recalculate()
+	if col, row, ok := s.SpillBounds(2, 2); ok {
+		t.Fatalf("bounds after shrink = (%d,%d,%v), want no spill", col, row, ok)
 	}
 }
 
