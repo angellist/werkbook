@@ -765,6 +765,52 @@ func TestSpillBoundsAfterReopenAndShrink(t *testing.T) {
 	}
 }
 
+func TestSpillBoundsAfterSavingEmptyFilter(t *testing.T) {
+	f := New(FirstSheet("Data"))
+	s := f.Sheet("Data")
+	if err := s.SetValue("A1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("B2", "FILTER(SEQUENCE(2),SEQUENCE(2)<=A1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); !ok || col != 2 || row != 3 {
+		t.Fatalf("imported bounds = (%d,%d,%v), want (2,3,true)", col, row, ok)
+	}
+	if err := s.SetValue("A1", 0); err != nil {
+		t.Fatal(err)
+	}
+	reopened.Recalculate()
+	if value, err := s.GetValue("B2"); err != nil || value.Type != TypeError || value.String != "#CALC!" {
+		t.Fatalf("empty FILTER = (%+v,%v), want #CALC!", value, err)
+	}
+	buf.Reset()
+	if _, err := reopened.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	roundTripped, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = roundTripped.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); ok {
+		t.Fatalf("bounds after saving and reopening empty FILTER = (%d,%d,%v), want no spill", col, row, ok)
+	}
+	if state, ok := s.spillState(2, 2); !ok || state.formulaRef != "B2" {
+		t.Fatalf("imported spill state = %+v, want anchor-only ref B2", state)
+	}
+}
+
 func TestSpillBoundsRefreshAfterUnrelatedWrite(t *testing.T) {
 	f := New(FirstSheet("Data"))
 	s := f.Sheet("Data")

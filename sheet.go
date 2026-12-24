@@ -987,7 +987,8 @@ func (s *Sheet) dynamicArrayFormulaRef(anchorRef string, anchorCol, anchorRow in
 	if ref, ok := spillStateFormulaRef(state, anchorCol, anchorRow); ok {
 		return ref
 	}
-	if evaluated && c.rawCachedGen == s.file.calcGen && c.value.Type != TypeError {
+	if evaluated && c.rawCachedGen == s.file.calcGen &&
+		(c.rawValue.Type != formula.ValueError || c.rawValue.Err != formula.ErrValNAME) {
 		return anchorRef
 	}
 	// Imported workbooks can carry valid dynamic-array metadata even when the
