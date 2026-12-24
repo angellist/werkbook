@@ -465,11 +465,19 @@ func (s *Sheet) SpillBounds(col, row int) (toCol, toRow int, ok bool) {
 	if !exists {
 		return 0, 0, false
 	}
+	if state.evaluated && state.gen != s.file.calcGen {
+		if r := s.rows[row]; r != nil {
+			s.refreshSpillState(r.cells[col], col, row)
+		}
+		state, exists = s.spillState(col, row)
+		if !exists {
+			return 0, 0, false
+		}
+	}
 	if spillStateHasPublishedSpill(state, col, row, s.file.calcGen) {
 		return state.publishedToCol, state.publishedToRow, true
 	}
-	// Fall back to imported OOXML formula ref (pre-recalculation).
-	if state.formulaRef == "" {
+	if state.evaluated || state.formulaRef == "" {
 		return 0, 0, false
 	}
 	_, _, toCol, toRow, err := RangeToCoordinates(state.formulaRef)
@@ -968,14 +976,20 @@ func (s *Sheet) dynamicArrayFormulaRef(anchorRef string, anchorCol, anchorRow in
 	if c == nil {
 		return anchorRef
 	}
+	state, _ := s.spillState(anchorCol, anchorRow)
+	evaluated := state != nil && state.evaluated
 	s.refreshSpillState(c, anchorCol, anchorRow)
 	// #SPILL! means the spill failed — don't claim a spill range.
 	if c.value.Type == TypeError && c.value.String == "#SPILL!" {
 		return ""
 	}
-	state, _ := s.spillState(anchorCol, anchorRow)
+	state, _ = s.spillState(anchorCol, anchorRow)
 	if ref, ok := spillStateFormulaRef(state, anchorCol, anchorRow); ok {
 		return ref
+	}
+	if evaluated && state != nil && state.formulaRef != "" && c.rawCachedGen == s.file.calcGen &&
+		(c.rawValue.Type != formula.ValueError || c.rawValue.Err != formula.ErrValNAME) {
+		return anchorRef
 	}
 	// Imported workbooks can carry valid dynamic-array metadata even when the
 	// current engine cannot derive a fresh spill result. Preserve that metadata

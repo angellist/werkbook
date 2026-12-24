@@ -1,6 +1,8 @@
 package werkbook
 
 import (
+	"bytes"
+	"strconv"
 	"testing"
 
 	"github.com/jpoz/werkbook/formula"
@@ -695,6 +697,156 @@ func TestSpillBoundsTrackRecalculation(t *testing.T) {
 	f.Recalculate()
 	if _, _, ok := spill.SpillBounds(2, 2); ok {
 		t.Fatalf("SpillBounds after shrink-to-anchor reported a spill, want none")
+	}
+}
+
+func TestSpillBoundsAfterReopenAndShrink(t *testing.T) {
+	f := New(FirstSheet("Data"))
+	s := f.Sheet("Data")
+	if err := s.SetValue("A1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("B2", "SEQUENCE(A1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); !ok || col != 2 || row != 3 {
+		t.Fatalf("imported bounds = (%d,%d,%v), want (2,3,true)", col, row, ok)
+	}
+	reopened.Recalculate()
+	if err := s.SetValue("Z1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if col, row, ok := s.SpillBounds(2, 2); !ok || col != 2 || row != 3 {
+		t.Fatalf("bounds after unrelated write = (%d,%d,%v), want (2,3,true)", col, row, ok)
+	}
+	if _, err := s.InsertRows(2, 1); err != nil {
+		t.Fatal(err)
+	}
+	if col, row, ok := s.SpillBounds(2, 3); !ok || col != 2 || row != 4 {
+		t.Fatalf("bounds after insert = (%d,%d,%v), want (2,4,true)", col, row, ok)
+	}
+	if _, err := s.DeleteRows(2, 1); err != nil {
+		t.Fatal(err)
+	}
+	if col, row, ok := s.SpillBounds(2, 2); !ok || col != 2 || row != 3 {
+		t.Fatalf("bounds after delete = (%d,%d,%v), want (2,3,true)", col, row, ok)
+	}
+	if err := s.SetValue("A1", 1); err != nil {
+		t.Fatal(err)
+	}
+	reopened.Recalculate()
+	if col, row, ok := s.SpillBounds(2, 2); ok {
+		t.Fatalf("bounds after shrink = (%d,%d,%v), want no spill", col, row, ok)
+	}
+	buf.Reset()
+	if _, err := reopened.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	roundTripped, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = roundTripped.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); ok {
+		t.Fatalf("bounds after saving and reopening the shrunk spill = (%d,%d,%v), want no spill", col, row, ok)
+	}
+	if state, ok := s.spillState(2, 2); !ok || state.formulaRef != "B2" {
+		t.Fatalf("imported spill state = %+v, want anchor-only ref B2", state)
+	}
+}
+
+func TestSpillBoundsAfterSavingEmptyFilter(t *testing.T) {
+	f := New(FirstSheet("Data"))
+	s := f.Sheet("Data")
+	if err := s.SetValue("A1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("B2", "FILTER(SEQUENCE(2),SEQUENCE(2)<=A1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); !ok || col != 2 || row != 3 {
+		t.Fatalf("imported bounds = (%d,%d,%v), want (2,3,true)", col, row, ok)
+	}
+	if err := s.SetValue("A1", 0); err != nil {
+		t.Fatal(err)
+	}
+	reopened.Recalculate()
+	if value, err := s.GetValue("B2"); err != nil || value.Type != TypeError || value.String != "#CALC!" {
+		t.Fatalf("empty FILTER = (%+v,%v), want #CALC!", value, err)
+	}
+	buf.Reset()
+	if _, err := reopened.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	roundTripped, err := OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = roundTripped.Sheet("Data")
+	if col, row, ok := s.SpillBounds(2, 2); ok {
+		t.Fatalf("bounds after saving and reopening empty FILTER = (%d,%d,%v), want no spill", col, row, ok)
+	}
+	if state, ok := s.spillState(2, 2); !ok || state.formulaRef != "B2" {
+		t.Fatalf("imported spill state = %+v, want anchor-only ref B2", state)
+	}
+}
+
+func TestSpillBoundsRefreshAfterUnrelatedWrite(t *testing.T) {
+	f := New(FirstSheet("Data"))
+	s := f.Sheet("Data")
+	if err := s.SetValue("A1", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("B2", "SEQUENCE(A1)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	var buf bytes.Buffer
+	if _, err := f.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, rows := range []int{1, 3, 5} {
+		t.Run(strconv.Itoa(rows), func(t *testing.T) {
+			reopened, err := OpenReader(bytes.NewReader(buf.Bytes()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := reopened.Sheet("Data")
+			if err := s.SetValue("A1", rows); err != nil {
+				t.Fatal(err)
+			}
+			reopened.Recalculate()
+			if err := s.SetValue("Z1", 1); err != nil {
+				t.Fatal(err)
+			}
+			wantCol, wantRow, wantOK := 2, rows+1, rows > 1
+			if !wantOK {
+				wantCol, wantRow = 0, 0
+			}
+			if col, row, ok := s.SpillBounds(2, 2); col != wantCol || row != wantRow || ok != wantOK {
+				t.Fatalf("bounds after unrelated write = (%d,%d,%v), want (%d,%d,%v)", col, row, ok, wantCol, wantRow, wantOK)
+			}
+		})
 	}
 }
 
