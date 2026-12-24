@@ -497,6 +497,34 @@ func TestOfficeEraFormulaPrefixesRestoredOnResave(t *testing.T) {
 	}
 }
 
+func TestRecalculatedScalarFormulaSerializesWithoutArrayMetadata(t *testing.T) {
+	f := werkbook.New(werkbook.FirstSheet("Data"))
+	s := f.Sheet("Data")
+	if err := s.SetValue("A1", 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetValue("B1", true); err != nil {
+		t.Fatal(err)
+	}
+	const formula = `IFERROR(IF(INDEX(A1:A2,MATCH(TRUE,B1:B2,0))="","",INDEX(A1:A2,MATCH(TRUE,B1:B2,0))),"")`
+	if err := s.SetFormula("C1", formula); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	if got, err := s.GetValue("C1"); err != nil || got.Type != werkbook.TypeNumber || got.Number != 42 {
+		t.Fatalf("C1 = (%+v, %v), want 42", got, err)
+	}
+	path := filepath.Join(t.TempDir(), "scalar.xlsx")
+	if err := f.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	sheetXML := string(readSheetXML(t, path, "xl/worksheets/sheet1.xml"))
+	if !strings.Contains(sheetXML, "<f>IFERROR(") ||
+		strings.Contains(sheetXML, `<f t="array"`) || strings.Contains(sheetXML, `cm="1"`) {
+		t.Fatalf("expected plain formula without array metadata, XML: %s", sheetXML)
+	}
+}
+
 func TestDynamicArrayFormulaSerializationIncludesMetadataXML(t *testing.T) {
 	f := werkbook.New(werkbook.FirstSheet("Out - Ledger Summary"))
 	s := f.Sheet("Out - Ledger Summary")
